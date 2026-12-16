@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 import lumoauth_hermes
 from helpers import FakeCtx, FakeHost, call_kwargs, post_kwargs, set_up_guard
+from lumoauth_hermes import guard as guard_module
 from lumoauth_hermes.canonical import arguments_sha256
+from lumoauth_hermes.client import LumoAuthError
 from lumoauth_hermes.guard import Guard
 from lumoauth_hermes.status import chat_status, format_text, gather
 from mock_lumoauth import MockLumoAuth
@@ -193,6 +198,69 @@ def test_unreachable_lumoauth_blocks_without_a_snapshot(tmp_path, mock):
     mock.stop()
     result = s.guard.pre_tool_call(**call_kwargs("read_file", {"path": "notes.md"}))
     assert result["action"] == "block" and "cannot confirm" in result["message"]
+
+
+def _refresh_in_flight(s, answer):
+    """A worker refresh that has started and not answered yet; ``answer()`` gives its result."""
+    s.guard.state()
+    real, started, go = s.guard.client.me, threading.Event(), threading.Event()
+
+    def slow(timeout: float = 10.0):
+        started.set()
+        go.wait(10)
+        return answer(real, timeout)
+
+    s.guard.client.me = slow
+    worker = threading.Thread(target=s.guard.refresh_snapshot, daemon=True)
+    worker.start()
+    assert started.wait(5)
+    return go, worker
+
+
+def test_the_first_call_waits_for_a_refresh_in_flight(tmp_path, mock):
+    s = set_up_guard(tmp_path, mock)
+    go, worker = _refresh_in_flight(s, lambda real, timeout: real(timeout=timeout))
+    threading.Timer(0.2, go.set).start()
+    assert s.guard.pre_tool_call(**call_kwargs("read_file", {"path": "notes.md"})) is None
+    worker.join(5)
+
+
+def test_a_failed_refresh_in_flight_blocks_the_call(tmp_path, mock):
+    def fail(_real, _timeout):
+        raise LumoAuthError("LumoAuth cannot be reached")
+
+    s = set_up_guard(tmp_path, mock)
+    go, worker = _refresh_in_flight(s, fail)
+    threading.Timer(0.2, go.set).start()
+    result = s.guard.pre_tool_call(**call_kwargs("read_file", {"path": "notes.md"}))
+    assert result["action"] == "block" and "cannot confirm" in result["message"]
+    worker.join(5)
+
+
+def test_the_wait_for_a_refresh_is_bounded(tmp_path, mock, monkeypatch):
+    monkeypatch.setattr(guard_module, "ON_DEMAND_TIMEOUT", 0.2)
+    s = set_up_guard(tmp_path, mock)
+    go, worker = _refresh_in_flight(s, lambda real, timeout: real(timeout=timeout))
+    started = time.monotonic()
+    result = s.guard.pre_tool_call(**call_kwargs("read_file", {"path": "notes.md"}))
+    assert result["action"] == "block" and "cannot confirm" in result["message"]
+    assert time.monotonic() - started < 5
+    go.set()
+    worker.join(5)
+
+
+def test_a_usable_snapshot_is_not_held_up_by_a_refresh(tmp_path, mock):
+    s = set_up_guard(tmp_path, mock)
+    assert s.guard.refresh_snapshot()
+    snap = s.guard.snapshots.snapshot
+    s.guard.snapshots.snapshot = type(snap)(snap.capabilities, snap.status, snap.agent_id, snap.fetched_at - 100,
+                                            snap.fetched_wall)
+    go, worker = _refresh_in_flight(s, lambda real, timeout: real(timeout=timeout))
+    started = time.monotonic()
+    assert s.guard.pre_tool_call(**call_kwargs("read_file", {"path": "a"})) is None
+    assert time.monotonic() - started < 2
+    go.set()
+    worker.join(5)
 
 
 def test_offline_grace_keeps_the_last_snapshot(tmp_path, mock, monkeypatch):

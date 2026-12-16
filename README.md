@@ -94,7 +94,7 @@ Waiting for approval (Ctrl-C to stop)...
 ### 3. Approve the agent in LumoAuth
 
 Open the link and sign in. Check that the page shows the same code and key as your terminal.
-The page lists the capabilities that the preset ticked. Change the ticks if you like, then approve.
+The page lists the capabilities that the Guard asks for. The ones of your preset that only read data start ticked. Every other one starts unticked, also when the preset includes it. Tick what the agent may do without asking, then approve.
 
 > **Approve only an agent that you set up yourself, just now.**
 > If someone sends you a code or a link, deny it. Approving it would give their machine access to your organization in your name.
@@ -190,10 +190,10 @@ When a capability is missing, the message names it and links to the agent in Lum
 
 ## Presets
 
-Setup asks for a preset. The preset ticks capabilities on the approval page in LumoAuth.
+Setup asks for a preset. It says which capabilities you intend to allow. On the approval page in LumoAuth, only the ones that just read data start ticked. You tick the others.
 You can change the ticks there before you approve, and later in LumoAuth.
 
-| Preset | Runs without asking |
+| Preset | Meant to run without asking |
 |---|---|
 | `observer` | Reading files, searching and opening web pages, reading sessions and media, the read tools of MCP servers. |
 | `assistant` (default) | Everything in `observer`, plus writing files and memory, to-do lists, generating media and the write tools of MCP servers. |

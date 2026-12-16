@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** the first tool call after setup could be blocked with "LumoAuth cannot confirm this agent's
+  permissions", because the Guard was still fetching them. The call now waits for that answer, at most 5
+  seconds. When the answer does not come or is an error, the call is blocked, as before.
+
 ## 0.1.3 — 2026-11-24
 
 Changes asked for in the second review for the Hermes plugin catalog.

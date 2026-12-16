@@ -629,8 +629,13 @@ Setup MUST NOT need an administrator token on the agent's machine.
   "verification_uri": "https://…/orgs/acme/portal/agents/enroll",
   "verification_uri_complete": "https://…/orgs/acme/portal/agents/enroll?code=BCDF-GHJK",
   "key_fingerprint": "Zx3a-91Kc-p0Qe-7tLm",
+  "pre_ticked": 12,
   "expires_in": 900, "interval": 5 }
 ```
+
+- `pre_ticked`: how many capabilities are ticked when the approval page opens
+  (see below). Optional: an older server does not send it. A setup command
+  shows this number or none, and never counts the ticks itself.
 
 Errors: `400 invalid_request` (`error_description` names the field),
 `404` unknown organization, `429` rate limited.
@@ -676,8 +681,9 @@ Server details that clients rely on:
 **Approval page** — `/orgs/{org}/portal/agents/enroll?code=…`: a signed-in
 person with `agents.create` reviews the name, host, host label, key
 fingerprint ("matches the one in your terminal?"), the capability checklist
-(grouped by risk, pre-ticked as `checked`, editable) and delegation, and
-approves or denies. The approver becomes the agent's creator and owner; the
+(grouped by risk, editable; a capability starts ticked only when it was sent
+with `checked` and the server itself reads the scope as a plain read) and
+delegation, and approves or denies. The approver becomes the agent's creator and owner; the
 usual rules apply (capability containment, plan limits, the delegation plan
 feature). The page warns: approve only if you ran the setup command yourself
 just now and the code and fingerprint match.

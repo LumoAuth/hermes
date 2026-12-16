@@ -169,6 +169,7 @@ class Guard:
                 pass
         self._client = None
         self.snapshots.clear("the configuration changed")
+        self.snapshots.last_attempt = 0.0  # nothing was tried with this configuration yet
         self._ask_cache.clear()
 
     @property
@@ -195,7 +196,16 @@ class Guard:
             # No snapshot at all: try again soon. A stale one: at most every 10 s on the hot path.
             if since >= (ON_DEMAND_RETRY_MISSING if age is None else ON_DEMAND_MIN_INTERVAL):
                 self.refresh_snapshot(ON_DEMAND_TIMEOUT)
+            elif age is None or age > cfg.get("refreshSeconds") + cfg.get("offlineGraceSeconds"):
+                # This call is blocked without a newer snapshot. The worker may be fetching one right now (it
+                # starts with the first call after setup): wait for that answer. A failed one blocks the call.
+                self._wait_for_refresh(ON_DEMAND_TIMEOUT)
         return self.snapshots.view()
+
+    def _wait_for_refresh(self, timeout: float) -> None:
+        """Wait until no refresh is in flight, at most ``timeout`` seconds."""
+        if self._refresh_lock.acquire(timeout=timeout):
+            self._refresh_lock.release()
 
     # ── Worker ──────────────────────────────────────────────────────────────
     def ensure_worker(self) -> None:
