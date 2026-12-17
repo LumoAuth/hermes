@@ -23,7 +23,30 @@ MAX_ARGUMENT_LINES = 5
 # text) become U+FFFD, so that model-chosen text cannot disguise itself (SPEC §6.4).
 _DISGUISE = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064"
                        "\u2066-\u2069\ufeff]")
-_HIDDEN_WORDS = ("password", "secret", "token", "key", "auth", "cookie", "credential")
+_HIDDEN_WORDS = ("password", "passwd", "secret", "token", "key", "auth", "cookie", "credential")
+HIDDEN = "[hidden]"
+
+# SPEC §6.4 step 3: secrets inside a value's text, in this order (case-insensitive, ASCII classes).
+# The same patterns are in the OpenClaw plugin; vectors/approval-text.json checks both.
+_NAME_WORDS = "(?:password|passwd|secret|token|key|auth|cookie|credential)"
+_WS = "[ \t\r\n]"
+_NOT_WS = "[^ \t\r\n]"
+_FLAGS = re.IGNORECASE | re.ASCII
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|(?![\s\S]))", _FLAGS),
+     HIDDEN),
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}"
+                r"|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}"
+                r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}"
+                r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)", _FLAGS), HIDDEN),
+    (re.compile(rf"\b(Bearer|Basic){_WS}+[A-Za-z0-9._~+/=-]+", _FLAGS), r"\1 [hidden]"),
+    (re.compile(r"(://[^/ \t\r\n:@]+):[^/ \t\r\n@]+@", _FLAGS), r"\1:[hidden]@"),
+    (re.compile(rf"({_WS}(?:-u|--user)(?:{_WS}+|=)[^ \t\r\n:]+):{_NOT_WS}+", _FLAGS), r"\1:[hidden]"),
+    (re.compile(rf"(--?[A-Za-z0-9_-]*{_NAME_WORDS}[A-Za-z0-9_-]*){_WS}+(?:\"[^\"]*\"|'[^']*'|[^ \t\r\n\"'-]{_NOT_WS}*)",
+                _FLAGS), r"\1 [hidden]"),
+    (re.compile(rf"([A-Za-z0-9_.-]*{_NAME_WORDS}[A-Za-z0-9_.-]*)([\"']?{_WS}*[:=]{_WS}*[\"']?)"
+                rf"(?!(?:Bearer|Basic){_WS})[^ \t\r\n\"'&,;}}]+", _FLAGS), r"\1\2[hidden]"),
+)
 IMPACT = {"read": "low", "write": "medium", "execute": "high", "external": "high", "destructive": "critical",
           "admin": "critical"}
 SEVERITY = {"read": "info", "write": "info", "execute": "warning", "external": "warning", "destructive": "critical",
@@ -59,11 +82,30 @@ def is_hidden_name(name: str) -> bool:
     return any(word in lowered for word in _HIDDEN_WORDS)
 
 
+def hide_secrets(text: str) -> str:
+    """SPEC §6.4 step 3: hide secrets inside a value's text."""
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _hide_secret_members(value: Any, depth: int = 0) -> Any:
+    """SPEC §6.4 step 2: members with a secret name, at any depth, become ``[hidden]``."""
+    if not isinstance(value, (dict, list, tuple)):
+        return value
+    if depth > 64:
+        return HIDDEN
+    if isinstance(value, dict):
+        return {k: HIDDEN if isinstance(k, str) and is_hidden_name(k) else _hide_secret_members(v, depth + 1)
+                for k, v in value.items()}
+    return [_hide_secret_members(v, depth + 1) for v in value]
+
+
 def _value_text(value: Any) -> str:
     if isinstance(value, str):
         return value
     try:
-        return compact_json(value)
+        return compact_json(_hide_secret_members(value))
     except ValueError:
         return "…"
 
@@ -82,7 +124,7 @@ def argument_lines(args: dict[str, Any], command_args: Iterable[str] = (), comma
             lines.append(f"{name}: [hidden]")
             continue
         limit = COMMAND_LIMIT if name in command_names else VALUE_LIMIT
-        lines.append(f"{name}: {cut(_one_line(_value_text(args[name])), limit)}")
+        lines.append(f"{name}: {cut(_one_line(hide_secrets(_value_text(args[name]))), limit)}")
     return lines
 
 

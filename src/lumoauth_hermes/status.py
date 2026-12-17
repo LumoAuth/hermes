@@ -33,6 +33,7 @@ def gather(home: GuardHome | None = None, *, live: bool = True) -> dict[str, Any
         "keyFingerprint": key.fingerprint if key else None, "keyMode": _octal(mode_of(home.key_path)),
         "preset": cfg.get("preset"), "decisionMode": cfg.decision_mode, "approvals": cfg.approvals,
         "approvalChannel": _channel(cfg), "onUngranted": cfg.get("onUngranted"),
+        "approvalDetails": cfg.get("approvalDetails"),
         "taint": cfg.get("taint"), "receiptsEnabled": cfg.get("receipts"),
         "reportUsage": cfg.get("reportUsage"),
         "configWarnings": cfg.warnings,
@@ -100,7 +101,8 @@ def format_text(data: dict[str, Any]) -> str:
     row("Key:", f"{data['keyFingerprint']} (agent-key.pem, mode {data['keyMode']})")
     row("Decisions:", "local: this machine checks the capabilities" if data["decisionMode"] == "local"
         else "server: LumoAuth's Ask API checks each call")
-    row("Approvals:", f"{data['approvals']} ({data['approvalChannel']})")
+    details = " (LumoAuth requests without argument values)" if data.get("approvalDetails") == "none" else ""
+    row("Approvals:", f"{data['approvals']} ({data['approvalChannel']}){details}")
     row("Not granted:", "ask a person" if data["onUngranted"] == "ask" else "block")
     taint = data.get("taint") or {}
     row("Taint:", f"on, {taint.get('windowSeconds')} s, escalates {', '.join(taint.get('escalate', []))}"

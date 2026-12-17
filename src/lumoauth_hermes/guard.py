@@ -486,11 +486,14 @@ class Guard:
         meta: dict[str, Any] = {"kind": "tool_call", "host": HOST, "tool": (cls.raw_name or cls.tool)[:200]}
         if cls.server:
             meta["server"] = cls.server
+        # SPEC §3.1 approvalDetails: "none" keeps argument values out of the LumoAuth request.
+        with_args = cfg.get("approvalDetails") != "none"
+        description = text.description if with_args else "\n".join(text.description.split("\n")[:3])
         meta.update({"capability": cls.capability, "risk": cls.risk, "why": why, "title": text.title,
-                     "args": list(text.arg_lines), "arguments_sha256": sha})
+                     "args": list(text.arg_lines) if with_args else [], "arguments_sha256": sha})
         # How long a person may answer: as long as this call keeps polling (SPEC §7.5).
         expires_in = int(min(max(budget, MIN_APPROVAL_SECONDS), MAX_APPROVAL_SECONDS))
-        body = {"task_id": task, "reason": approval_text.cut(text.description, 480), "impact": text.impact,
+        body = {"task_id": task, "reason": approval_text.cut(description, 480), "impact": text.impact,
                 "on_behalf_of": cfg.owner_user_id, "expires_in": expires_in, "meta": meta}
         try:
             response = client.request_approval(body, timeout=min(10.0, budget))

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Security:** approval text hides more secrets: members named like passwords, tokens, keys or cookies inside
+  nested values, and secrets inside a value, such as a `Bearer` token, a password in a URL, `curl -u`,
+  `--password …`, `API_KEY=…`, private keys and well-known token formats. This text also goes to LumoAuth
+  when an approval is asked there.
+- **Added:** `approvalDetails` (`arguments` or `none`, default `arguments`). With `none`, approval requests
+  through LumoAuth (app, Slack, Discord) carry no argument values, only the tool, reason, capability and risk.
+  Approvals on this machine still show the arguments.
+- **Fixed:** the README said that argument values never leave the machine. That is true for receipts, which
+  hold only a digest, but not for approval requests through LumoAuth. The README now says what each one sends.
 - **Security:** after untrusted input, `web_extract` now asks for approval when the session has also read private
   data: files, memory, sessions, MCP tool results, or any other tool whose result is not public. A web address
   can carry that data out. Browsing alone (search and fetch) still never asks. To ask after every untrusted

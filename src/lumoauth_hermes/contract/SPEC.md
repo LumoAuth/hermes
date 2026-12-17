@@ -103,6 +103,7 @@ The Guard home is protected by §5 (no read, no write by the agent).
   "receipts": false,
   "reportUsage": false,
   "rememberApprovals": true,
+  "approvalDetails": "arguments",
   "extraProtectedPaths": [],
   "allowPaths": []
 }
@@ -119,6 +120,7 @@ The Guard home is protected by §5 (no read, no write by the agent).
 | `receipts` | bool | `false` | Whether a receipt is sent for each decision (§7.4). Setup asks (§8.1). |
 | `reportUsage` | bool | `false` | Whether model token usage is sent (§7.6). Setup asks (§8.1). |
 | `rememberApprovals` | bool | `true` | Whether a person's "allow for this session / always" answer in the host's approval UI is honoured (§6.4). |
+| `approvalDetails` | `arguments`, `none` | `arguments` | What a LumoAuth approval request (§7.5) carries. `arguments`: the argument lines of §6.4, secrets hidden. `none`: no argument values, only the tool, capability, risk and reason. Host approvals (§6.4) always show the argument lines; they stay on the machine. |
 | `extraProtectedPaths` | paths | `[]` | Added to the deny rules of §5.1 (read and write). |
 | `allowPaths` | paths | `[]` | Removed from the **host state** deny rules only (never from the Guard home, secrets or host config files). |
 
@@ -128,7 +130,8 @@ default and be reported by `status`.
 Reporting is opt-in. The Guard MUST NOT send receipts (§7.4) or usage
 (§7.6) unless the owner said yes in setup or set the key to `true`. An
 approval request (§7.5) is not reporting: it carries what the person needs
-to decide, and is sent whatever these keys say.
+to decide, and is sent whatever these keys say. `approvalDetails: none`
+keeps argument values out of it.
 
 ## 4. Classifying a tool call
 
@@ -458,10 +461,40 @@ the arguments, never from the model's own explanation:
   text of the decision, exactly as in `vectors/decide.json` `reasons`), `Capability: <cap>`,
   `Risk: <risk>`, then up to 5 argument lines `<name>: <value>` with values
   cut to 80 chars, newlines shown as `⏎`, command arguments first and the
-others sorted by name (Unicode code point order), and the value of any argument whose
-  name contains `password`, `secret`, `token`, `key`, `auth`, `cookie` or
-  `credential` replaced by `[hidden]`. For a command argument the whole
-  command is shown (cut to 240 chars).
+others sorted by name (Unicode code point order), and secret values hidden
+  as below. For a command argument the whole command is shown (cut to 240
+  chars).
+- hiding secrets, for each argument line, before newlines become `⏎` and
+  before cutting. A **secret name** contains (case-insensitive) `password`,
+  `passwd`, `secret`, `token`, `key`, `auth`, `cookie` or `credential`.
+  1. An argument with a secret name shows `[hidden]`.
+  2. In an object or array value, the value of every member with a secret
+     name, at any depth, becomes the string `[hidden]` before the value is
+     written as compact JSON.
+  3. Then, in the value's text, these are replaced, in this order (regular
+     expressions, case-insensitive, ASCII classes; `WS` = `[ \t\r\n]`):
+     - a private key block `-----BEGIN [A-Z ]*PRIVATE KEY-----` up to and
+       including `-----END [A-Z ]*PRIVATE KEY-----` (or the end of the text)
+       → `[hidden]`: `-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|(?![\s\S]))`;
+     - a known token: `sk-[A-Za-z0-9_-]{16,}`, `[sr]k_(live|test)_[A-Za-z0-9]{16,}`,
+       `gh[pousr]_[A-Za-z0-9]{30,}`, `github_pat_[A-Za-z0-9_]{30,}`,
+       `glpat-[A-Za-z0-9_-]{20,}`, `xox[abposr]-[A-Za-z0-9-]{10,}`,
+       `AKIA[0-9A-Z]{16}`, `AIza[0-9A-Za-z_-]{35}`, `npm_[A-Za-z0-9]{36}`,
+       `eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*` (a JWT),
+       each starting at a word boundary → `[hidden]`;
+     - `\b(Bearer|Basic)WS+[A-Za-z0-9._~+/=-]+` → `$1 [hidden]`;
+     - a password in a URL: `(://[^/WS:@]+):[^/WS@]+@` → `$1:[hidden]@`;
+     - `(WS(-u|--user)(WS+|=)[^WS:]+):[^WS]+` → `$1:[hidden]` (curl);
+     - a flag with a secret name and a separate value:
+       `(--?[A-Za-z0-9_-]*SECRET[A-Za-z0-9_-]*)WS+("[^"]*"|'[^']*'|[^WS"'-][^WS]*)`
+       → `$1 [hidden]`;
+     - a secret name followed by `=` or `:` (an assignment, a header, a
+       query parameter, a JSON member):
+       `([A-Za-z0-9_.-]*SECRET[A-Za-z0-9_.-]*)(["']?WS*[:=]WS*["']?)(?!(Bearer|Basic)WS)([^WS"'&,;}]+)`
+       → `$1$2[hidden]`;
+
+     where `SECRET` is `(password|passwd|secret|token|key|auth|cookie|credential)`.
+     Nothing else in the value changes.
 - impact (LumoAuth push): `read`→`low`, `write`→`medium`,
   `execute`/`external`→`high`, `destructive`/`admin`→`critical`.
 
@@ -563,7 +596,10 @@ ran:
   10 s; Hermes: `hook_callback_timeout` − 5 s), so an answer always reaches a
   waiting call.
 - `meta.args` are the argument lines of §6.4 (at most 5, already cut and
-  with secret values hidden); `meta.title` and `meta.why` as in §6.4. The
+  with secret values hidden); `meta.title` and `meta.why` as in §6.4.
+- With `approvalDetails: none`, `reason` is the §6.4 description without
+  its argument lines, and `meta.args` is `[]`. `arguments_sha256` is still
+  sent, so the request and the receipt can be matched. The
   server treats every `meta` value as untrusted text: it cleans and escapes
   it before showing it in the app, Slack or Discord.
 

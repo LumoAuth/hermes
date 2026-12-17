@@ -311,7 +311,8 @@ def _run(opts: SetupOptions, io: SetupIO, home: GuardHome) -> int:
         "ownerUserId": str(result.get("owner_user_id") or ""), "canActOnBehalfOfUsers": can_act,
         "preset": preset, "decisionMode": "local", "approvals": approvals, "onUngranted": "ask",
         "taint": dict(DEFAULT_TAINT), "refreshSeconds": 60, "offlineGraceSeconds": 300, "receipts": receipts,
-        "reportUsage": report_usage, "rememberApprovals": True, "extraProtectedPaths": [], "allowPaths": [],
+        "reportUsage": report_usage, "rememberApprovals": True,
+        "approvalDetails": "arguments", "extraProtectedPaths": [], "allowPaths": [],
     }
     if isinstance(result.get("agent_url"), str) and is_allowed_url(result["agent_url"]):
         data["agentUrl"] = result["agent_url"]

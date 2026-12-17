@@ -25,6 +25,7 @@ STATUS_FILE = "runtime-status.json"
 APPROVALS = ("auto", "lumoauth", "host", "off")
 DECISION_MODES = ("local", "server")
 ON_UNGRANTED = ("ask", "block")
+APPROVAL_DETAILS = ("arguments", "none")
 PRESETS = ("observer", "assistant", "builder")
 
 DEFAULT_TAINT = {"enabled": True, "windowSeconds": 1800, "escalate": ["external"]}
@@ -39,6 +40,7 @@ DEFAULTS: dict[str, Any] = {
     "offlineGraceSeconds": 300,
     "receipts": False,
     "rememberApprovals": True,
+    "approvalDetails": "arguments",
     "extraProtectedPaths": [],
     "allowPaths": [],
     "reportUsage": False,
@@ -180,6 +182,7 @@ def parse_config(raw: Any) -> GuardConfig:
     _choice(data, "decisionMode", DECISION_MODES, warnings)
     _choice(data, "approvals", APPROVALS, warnings)
     _choice(data, "onUngranted", ON_UNGRANTED, warnings)
+    _choice(data, "approvalDetails", APPROVAL_DETAILS, warnings)
     _bounded_int(data, "refreshSeconds", 30, 600, warnings)
     _bounded_int(data, "offlineGraceSeconds", 0, 3600, warnings)
     for key in ("receipts", "rememberApprovals", "reportUsage"):

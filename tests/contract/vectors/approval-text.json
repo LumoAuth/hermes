@@ -1,5 +1,5 @@
 {
-  "description": "SPEC §6.4: approval title and description. Lines are joined with '\\n'. Argument lines: command arguments first (whole command, cut to 240), then the other arguments sorted by name, at most 5 argument lines in total; values are strings as given, other JSON values compact JSON; newlines become '⏎'; a value longer than its limit (80, or 240 for a command) becomes its first limit-1 characters + '…'; an argument whose name contains (case-insensitive) password, secret, token, key, auth, cookie or credential shows '[hidden]'. The description is cut the same way to 480. Title: 'Allow <tool>?' or 'Allow <mcpTool> on <server>?', cut to 80. 'why' is the reason text of vectors/decide.json.",
+  "description": "SPEC §6.4: approval title and description. Lines are joined with '\\n'. Argument lines: command arguments first (whole command, cut to 240), then the other arguments sorted by name, at most 5 argument lines in total; values are strings as given, other JSON values compact JSON; newlines become '⏎'; a value longer than its limit (80, or 240 for a command) becomes its first limit-1 characters + '…'; secrets are hidden as SPEC §6.4 says: an argument with a secret name shows '[hidden]', members with a secret name inside objects and arrays become '[hidden]', and secrets inside values (private keys, known tokens, Bearer/Basic credentials, URL passwords, curl -u, secret flags and name=value pairs) become '[hidden]'. The description is cut the same way to 480. Title: 'Allow <tool>?' or 'Allow <mcpTool> on <server>?', cut to 80. 'why' is the reason text of vectors/decide.json.",
   "cases": [
     {
       "id": "shell-not-granted",
@@ -60,6 +60,114 @@
         "description": "Why: Touches something protected\nCapability: files:read\nRisk: read\npath: /home/ada/app/.env",
         "impact": "low",
         "severity": "critical"
+      }
+    },
+    {
+      "id": "nested-secret-member-hidden",
+      "classification": {"tool": "acme", "capability": "tool:acme", "risk": "execute"},
+      "args": {"options": {"headers": {"Authorization": "Bearer abc123"}, "retries": 2}},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow acme?",
+        "description": "Why: Not granted to this agent\nCapability: tool:acme\nRisk: execute\noptions: {\"headers\":{\"Authorization\":\"[hidden]\"},\"retries\":2}",
+        "impact": "high",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "command-bearer-hidden",
+      "classification": {"tool": "exec", "capability": "shell:exec", "risk": "execute", "command": "curl -H \"Authorization: Bearer abc.def\" https://api.example.com/v1"},
+      "args": {"command": "curl -H \"Authorization: Bearer abc.def\" https://api.example.com/v1"},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow exec?",
+        "description": "Why: Not granted to this agent\nCapability: shell:exec\nRisk: execute\ncommand: curl -H \"Authorization: Bearer [hidden]\" https://api.example.com/v1",
+        "impact": "high",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "command-assignment-and-flag-hidden",
+      "classification": {"tool": "exec", "capability": "shell:exec", "risk": "execute", "command": "export API_KEY=abcd1234 && mysql --password secretpw -u root db"},
+      "args": {"command": "export API_KEY=abcd1234 && mysql --password secretpw -u root db"},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow exec?",
+        "description": "Why: Not granted to this agent\nCapability: shell:exec\nRisk: execute\ncommand: export API_KEY=[hidden] && mysql --password [hidden] -u root db",
+        "impact": "high",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "command-url-password-curl-user-query-token-hidden",
+      "classification": {"tool": "exec", "capability": "shell:exec", "risk": "execute", "command": "curl -u alice:pw123 https://bob:hunter2@example.com/x?access_token=abc&page=2"},
+      "args": {"command": "curl -u alice:pw123 https://bob:hunter2@example.com/x?access_token=abc&page=2"},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow exec?",
+        "description": "Why: Not granted to this agent\nCapability: shell:exec\nRisk: execute\ncommand: curl -u alice:[hidden] https://bob:[hidden]@example.com/x?access_token=[hidden]&page=2",
+        "impact": "high",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "message-known-tokens-hidden",
+      "classification": {"tool": "message", "capability": "messages:send", "risk": "external"},
+      "args": {"to": "a", "text": "use sk-abcdefghijklmnopqrstu and ghp_abcdefghijklmnopqrstuvwxyz0123456789, jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.sig-123"},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow message?",
+        "description": "Why: Not granted to this agent\nCapability: messages:send\nRisk: external\ntext: use [hidden] and [hidden], jwt [hidden]\nto: a",
+        "impact": "high",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "private-key-hidden",
+      "classification": {"tool": "acme", "capability": "tool:acme", "risk": "execute"},
+      "args": {"content": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH PRIVATE KEY-----\nrest", "path": "/tmp/k"},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow acme?",
+        "description": "Why: Not granted to this agent\nCapability: tool:acme\nRisk: execute\ncontent: [hidden]⏎rest\npath: /tmp/k",
+        "impact": "high",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "private-key-without-end-hidden",
+      "classification": {"tool": "acme", "capability": "tool:acme", "risk": "execute"},
+      "args": {"content": "-----BEGIN RSA PRIVATE KEY-----\nMIIEow"},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow acme?",
+        "description": "Why: Not granted to this agent\nCapability: tool:acme\nRisk: execute\ncontent: [hidden]",
+        "impact": "high",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "json-string-member-hidden",
+      "classification": {"tool": "acme", "capability": "tool:acme", "risk": "execute"},
+      "args": {"body": "{\"user\":\"ada\",\"password\":\"pw1\"}", "url": "https://x.example/login"},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow acme?",
+        "description": "Why: Not granted to this agent\nCapability: tool:acme\nRisk: execute\nbody: {\"user\":\"ada\",\"password\":\"[hidden]\"}\nurl: https://x.example/login",
+        "impact": "high",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "plain-values-unchanged",
+      "classification": {"tool": "message", "capability": "messages:send", "risk": "external"},
+      "args": {"to": "alex@example.com", "subject": "Report", "text": "Hi, the numbers are attached."},
+      "why": "Not granted to this agent",
+      "expected": {
+        "title": "Allow message?",
+        "description": "Why: Not granted to this agent\nCapability: messages:send\nRisk: external\nsubject: Report\ntext: Hi, the numbers are attached.\nto: alex@example.com",
+        "impact": "high",
+        "severity": "warning"
       }
     }
   ]

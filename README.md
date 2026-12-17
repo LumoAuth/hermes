@@ -45,7 +45,7 @@ You keep the rules in LumoAuth: the list of capabilities that you grant to the a
 - **Protected, whatever you grant.** The agent can never read the Guard's key, change Hermes's settings, turn plugins off or open your credential stores.
 - **Extra care after untrusted content.** After the agent reads a web page, an e-mail or a chat message, calls that send data out need approval.
 - **No silent approvals.** When Hermes would approve without asking (`--yolo`, or approvals switched off), the Guard blocks the call instead.
-- **A record of every decision, if you want one.** When you turn on receipts in setup, each decision becomes an entry in LumoAuth's audit log. Argument values stay on your machine.
+- **A record of every decision, if you want one.** When you turn on receipts in setup, each decision becomes an entry in LumoAuth's audit log. The entry holds a digest of the arguments, not their values.
 - **Fails closed.** Every tool call is blocked until setup finishes. Calls are also blocked when LumoAuth cannot confirm the agent's permissions for longer than 5 minutes.
 
 ## Quick start
@@ -249,7 +249,9 @@ Hermes's prompt offers "once", "session" and "always".
 ### What a request shows
 
 Every request shows the tool, the reason, the capability, the risk and up to five arguments.
-Values of arguments named like passwords, tokens, keys or cookies are hidden.
+Secret values are hidden: arguments named like passwords, tokens, keys or cookies, the same names inside nested values, and secrets inside a value, such as a `Bearer` token, a password in a URL or `API_KEY=…` in a command.
+
+A prompt in Hermes stays on your machine. An approval request in the LumoAuth app, Slack or Discord goes through LumoAuth and carries the same text. To keep argument values out of those requests, set `approvalDetails` to `none`. They then show only the tool, the reason, the capability and the risk.
 
 ## What it sends to LumoAuth
 
@@ -260,7 +262,7 @@ There is no other telemetry.
 |---|---|
 | A token request, signed with the agent's key | When the agent's token runs out. |
 | A request for the agent's capabilities | Every minute. |
-| An approval request: the tool, the reason, the capability, the risk and up to five argument lines | When a call waits for a LumoAuth approval. The person needs these to decide. Secret values are hidden. |
+| An approval request: the tool, the reason, the capability, the risk and up to five argument lines | When a call waits for a LumoAuth approval. The person needs these to decide. Secret values are hidden. With `approvalDetails: none`, the argument lines are left out. |
 | A receipt: the tool, the decision, how the call ended and a SHA-256 digest of the arguments, never their values | For each decision, only if you said yes in setup (`receipts`). |
 | The number of model tokens that the agent used | Once a minute, only if you said yes in setup (`reportUsage`). LumoAuth needs it for the token budgets that you set for the agent. |
 | The capability that a call needs | For each call, only with `decisionMode: server`, which you set yourself. LumoAuth's Ask API decides and records the answer. |
@@ -338,6 +340,7 @@ The directory has mode `0700` and the files have mode `0600`. The agent can neit
 | `receipts` | `true`, `false` | `false` | Whether a receipt for each decision is sent to LumoAuth's audit log. Setup asks. |
 | `reportUsage` | `true`, `false` | `false` | Whether the number of model tokens that the agent uses is sent to LumoAuth, once a minute. LumoAuth counts them against the token budgets that you can set for the agent. Setup asks. |
 | `rememberApprovals` | `true`, `false` | `true` | Whether "session" and "always" answers in Hermes's prompt count for a capability that is not granted. |
+| `approvalDetails` | `arguments`, `none` | `arguments` | What an approval request through LumoAuth shows. `none` leaves out the argument values. Prompts in Hermes always show them. |
 | `extraProtectedPaths` | paths | `[]` | More paths to treat like credential stores. |
 | `allowPaths` | paths | `[]` | Paths inside the Hermes home that the agent may use, for example a folder of notes. It never opens Hermes's settings, credentials or the Guard's files. |
 

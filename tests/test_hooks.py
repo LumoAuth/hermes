@@ -561,6 +561,38 @@ def test_mcp_approval_meta_names_the_server_and_hides_secrets(tmp_path, mock):
     assert "sk-123" not in str(mock.state.approvals[0])
 
 
+def test_secrets_nested_or_inside_a_command_never_reach_lumoauth(tmp_path, mock):
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True)
+    mock.state.approval_statuses.extend(["denied"])
+    command = 'curl -H "Authorization: Bearer abc.def" -u ada:pw1 https://x.example/?token=t0k'
+    s.guard.pre_tool_call(**call_kwargs("terminal", {"command": command, "env": {"DB": {"password": "pw2"}}}))
+    sent = str(mock.state.approvals[0])
+    for secret in ("abc.def", "pw1", "t0k", "pw2"):
+        assert secret not in sent, secret
+    assert mock.state.approvals[0]["meta"]["args"] == [
+        'command: curl -H "Authorization: Bearer [hidden]" -u ada:[hidden] https://x.example/?token=[hidden]',
+        'env: {"DB":{"password":"[hidden]"}}',
+    ]
+
+
+def test_approval_details_none_sends_no_argument_values(tmp_path, mock):
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True, approvalDetails="none")
+    mock.state.approval_statuses.extend(["denied"])
+    s.guard.pre_tool_call(**call_kwargs("mcp__gmail__send_email", {"to": "alex@example.com", "body": "private"}))
+    request = mock.state.approvals[0]
+    assert request["meta"]["args"] == []
+    assert request["reason"] == ("Why: Not granted to this agent\nCapability: mcp:gmail:external:send_email\n"
+                                 "Risk: external")
+    assert "alex@example.com" not in str(request) and "private" not in str(request)
+    assert len(request["meta"]["arguments_sha256"]) == 64
+
+
+def test_approval_details_none_keeps_host_prompts_detailed(tmp_path, mock):
+    s = set_up_guard(tmp_path, mock, approvalDetails="none")
+    result = s.guard.pre_tool_call(**call_kwargs("mcp__gmail__send_email", {"to": "alex@example.com"}))
+    assert result["action"] == "approve" and "to: alex@example.com" in result["message"]
+
+
 @pytest.mark.parametrize("delivery,where", [(["push", "slack"], "the LumoAuth app and Slack"),
                                             (["slack"], "Slack"), (["push", "slack", "discord"],
                                                                    "the LumoAuth app, Slack and Discord"),
