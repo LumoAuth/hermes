@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.4 — 2026-12-17
+
 - **Security:** approval text hides more secrets: members named like passwords, tokens, keys or cookies inside
   nested values, and secrets inside a value, such as a `Bearer` token, a password in a URL, `curl -u`,
   `--password …`, `API_KEY=…`, private keys and well-known token formats. This text also goes to LumoAuth
