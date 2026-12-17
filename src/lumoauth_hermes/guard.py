@@ -102,6 +102,8 @@ class Guard:
         self.sleep = sleep
         self.snapshots = SnapshotStore()
         self.taint = TaintTracker()
+        #: SPEC §6.3: sessions that ran a tool without publicResult (same window as taint).
+        self.private_data = TaintTracker()
         self.predecisions = PreDecisions()
         self.receipts = ReceiptQueue()
         self.usage = UsageMeter()
@@ -380,6 +382,8 @@ class Guard:
         taint_keys = self._taint_keys(session_id, task_id, conversation_id)
         policy = cfg.taint if cfg is not None else None
         tainted = bool(policy and policy.enabled and self.taint.is_tainted(taint_keys, policy.window_seconds))
+        holds_private = bool(policy and policy.enabled
+                             and self.private_data.is_tainted(taint_keys, policy.window_seconds))
         hard = hard_rules.evaluate(cls, call_args, env, tainted=tainted,
                                    extra_protected=tuple(cfg.get("extraProtectedPaths")) if cfg else (),
                                    allow_paths=tuple(cfg.get("allowPaths")) if cfg else ())
@@ -391,7 +395,8 @@ class Guard:
         decision = decide(
             capability=cls.capability, risk=cls.risk, egress=cls.egress,
             persists_instructions=cls.persistsInstructions, hard_rule=hard.rule, locked=locked, set_up=set_up,
-            snapshot=snapshot, tainted=tainted, config=cfg.decision_config() if cfg else _default_decision_config(),
+            snapshot=snapshot, tainted=tainted, holds_private_data=holds_private,
+            config=cfg.decision_config() if cfg else _default_decision_config(),
             ask=ask,
         )
         audit_id = context.get("audit_id")
@@ -401,8 +406,7 @@ class Guard:
             self._pending(cls, sha, "allowed", tool_call_id, session_id, taint_keys, audit_id=audit_id, link=link)
             if link.predecision:
                 self.predecisions.add(link.predecision)
-            if cls.ingestsUntrusted:
-                self.taint.mark(taint_keys)
+            self._mark_ran(cls.ingestsUntrusted, not cls.publicResult, taint_keys)
             return None
         if decision.outcome == BLOCK:
             self._record(name, decision.receipt_decision, decision.reason)
@@ -434,8 +438,7 @@ class Guard:
                               link=link)
                 if link.predecision:
                     self.predecisions.add(link.predecision)
-                if cls.ingestsUntrusted:
-                    self.taint.mark(taint_keys)
+                self._mark_ran(cls.ingestsUntrusted, not cls.publicResult, taint_keys)
                 return None
             if result in ("refused", "expired"):
                 self._record(name, result, decision.reason)
@@ -613,8 +616,8 @@ class Guard:
                 receipt["error_code"] = code
         if pending.send:
             self.receipts.add(receipt)
-        if ran and pending.ingests_untrusted:
-            self.taint.mark(pending.taint_keys)
+        if ran:
+            self._mark_ran(pending.ingests_untrusted, pending.reads_private, pending.taint_keys)
 
     def post_approval_response(self, choice: str = "", pattern_key: str = "", tool_call_id: str = "",
                                **_: Any) -> None:
@@ -680,13 +683,20 @@ class Guard:
             receipt["error_code"] = code
         self.receipts.add(receipt)
 
+    def _mark_ran(self, ingests_untrusted: bool, reads_private: bool, taint_keys: tuple[str, ...]) -> None:
+        """SPEC §6.3: after a call ran, taint the session and note that it holds private data."""
+        if ingests_untrusted:
+            self.taint.mark(taint_keys)
+        if reads_private:
+            self.private_data.mark(taint_keys)
+
     def _pending(self, cls: Classification, sha: str, decision: str, tool_call_id: str, session_id: str,
                  taint_keys: tuple[str, ...], *, audit_id: str | None = None, host_approval: bool = False,
                  rule_key: str = "", link: _Link | None = None) -> None:
         send = self._receipts_on()
-        # A host approval of a tool that reads untrusted content taints the session once it ran,
-        # so it is tracked even when receipts are off.
-        if not send and not (cls.ingestsUntrusted and host_approval):
+        # A host approval of a tool that reads untrusted content taints the session once it ran
+        # (and one that reads private data marks it, §6.3), so it is tracked even when receipts are off.
+        if not send and not ((cls.ingestsUntrusted or not cls.publicResult) and host_approval):
             return
         receipt = self._base_receipt(cls, sha, decision, audit_id)
         self.receipts.add_pending(Pending(
@@ -694,6 +704,7 @@ class Guard:
             match_key=(session_id, link.hook_name, link.hook_sha) if link else (session_id, cls.raw_name or cls.tool,
                                                                                     sha),
             host_approval=host_approval, rule_key=rule_key, ingests_untrusted=cls.ingestsUntrusted,
+            reads_private=not cls.publicResult,
             taint_keys=taint_keys, send=send, predecision=link.predecision if link else None,
         ))
 

@@ -1,5 +1,5 @@
 {
-  "description": "SPEC §6.1: the decision for one call, before any approval channel is used. Input: the classification (only the fields that matter), the hard-rule result, and the state. Output: outcome ('allow', 'block', 'approve') and reason code. Receipt decision for a block: 'blocked' for reasons locked, not_set_up, hard_rule, snapshot_unavailable, agent_inactive; 'denied' for not_granted and approvals_off. Defaults: config = SPEC §3.1 defaults; state.locked=false, state.setUp=true, snapshot = {status:'active', ageSeconds: 10, capabilities: []}, tainted=false.",
+  "description": "SPEC §6.1: the decision for one call, before any approval channel is used. Input: the classification (only the fields that matter), the hard-rule result, and the state. Output: outcome ('allow', 'block', 'approve') and reason code. Receipt decision for a block: 'blocked' for reasons locked, not_set_up, hard_rule, snapshot_unavailable, agent_inactive; 'denied' for not_granted and approvals_off. Defaults: config = SPEC §3.1 defaults; state.locked=false, state.setUp=true, snapshot = {status:'active', ageSeconds: 10, capabilities: []}, tainted=false, holdsPrivateData=false.",
   "reasons": {
     "locked": "Locked by the owner",
     "not_set_up": "LumoAuth Guard is not set up",
@@ -419,6 +419,103 @@
         ]
       },
       "tainted": true,
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "tainted-egress-private-data",
+      "classification": {
+        "capability": "web:fetch",
+        "risk": "read",
+        "egress": true
+      },
+      "snapshot": {
+        "capabilities": [
+          "web:fetch"
+        ]
+      },
+      "tainted": true,
+      "holdsPrivateData": true,
+      "expected": {
+        "outcome": "approve",
+        "reason": "tainted"
+      }
+    },
+    {
+      "id": "private-data-not-tainted-egress",
+      "classification": {
+        "capability": "web:fetch",
+        "risk": "read",
+        "egress": true
+      },
+      "snapshot": {
+        "capabilities": [
+          "web:fetch"
+        ]
+      },
+      "holdsPrivateData": true,
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "tainted-private-data-no-egress",
+      "classification": {
+        "capability": "files:read",
+        "risk": "read"
+      },
+      "snapshot": {
+        "capabilities": [
+          "files:read"
+        ]
+      },
+      "tainted": true,
+      "holdsPrivateData": true,
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "tainted-not-granted-egress-private-data",
+      "classification": {
+        "capability": "web:fetch",
+        "risk": "read",
+        "egress": true
+      },
+      "tainted": true,
+      "holdsPrivateData": true,
+      "expected": {
+        "outcome": "approve",
+        "reason": "tainted"
+      }
+    },
+    {
+      "id": "taint-disabled-egress-private-data",
+      "classification": {
+        "capability": "web:fetch",
+        "risk": "read",
+        "egress": true
+      },
+      "snapshot": {
+        "capabilities": [
+          "web:fetch"
+        ]
+      },
+      "tainted": true,
+      "holdsPrivateData": true,
+      "config": {
+        "taint": {
+          "enabled": false,
+          "windowSeconds": 1800,
+          "escalate": [
+            "external"
+          ]
+        }
+      },
       "expected": {
         "outcome": "allow",
         "reason": "granted"

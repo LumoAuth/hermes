@@ -36,6 +36,7 @@ def test_mcp_risk(case):
 
 _CLASSIFY = [c for c in vectors("classify")["cases"] if c["host"] == "hermes"]
 _DEFAULTS = {"dispatchedBy": None, "ingestsUntrusted": False, "persistsInstructions": False, "egress": False,
+             "publicResult": False,
              "paths": [],
              "command": None, "server": None, "mcpTool": None, "hardRule": None}
 
@@ -94,7 +95,7 @@ def test_decide(case):
         capability=c["capability"], risk=c["risk"], egress=c.get("egress", False),
         persists_instructions=c.get("persistsInstructions", False), hard_rule=case.get("hardRule"),
         locked=state["locked"], set_up=state["setUp"], snapshot=snapshot, tainted=case.get("tainted", False),
-        config=_config(case.get("config", {})),
+        holds_private_data=case.get("holdsPrivateData", False), config=_config(case.get("config", {})),
     )
     assert (decision.outcome, decision.reason) == (case["expected"]["outcome"], case["expected"]["reason"])
 

@@ -85,6 +85,7 @@ def decide(
     set_up: bool = True,
     snapshot: SnapshotView | None = None,
     tainted: bool = False,
+    holds_private_data: bool = False,
     config: DecisionConfig = DecisionConfig(),
     ask: Callable[[str], bool | None] | None = None,
 ) -> Decision:
@@ -119,8 +120,11 @@ def decide(
     if granted is None:
         granted = any_covers(snapshot.capabilities, capability)
     taint = config.taint
+    # SPEC §6.3: a tool that reaches an address the model chooses can carry data out in the URL;
+    # it asks when egress is escalated, or when the session also holds private data.
     escalates = tainted and taint.enabled and (
-        risk in taint.escalate or ("egress" in taint.escalate and egress) or persists_instructions
+        risk in taint.escalate or persists_instructions
+        or (egress and ("egress" in taint.escalate or holds_private_data))
     )
     if granted:
         if escalates:

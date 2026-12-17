@@ -95,20 +95,23 @@
       "name": "web_search",
       "capability": "web:search",
       "risk": "read",
-      "ingestsUntrusted": true
+      "ingestsUntrusted": true,
+      "publicResult": true
     },
     {
       "name": "x_search",
       "capability": "web:search",
       "risk": "read",
-      "ingestsUntrusted": true
+      "ingestsUntrusted": true,
+      "publicResult": true
     },
     {
       "name": "web_extract",
       "capability": "web:fetch",
       "risk": "read",
       "ingestsUntrusted": true,
-      "egress": true
+      "egress": true,
+      "publicResult": true
     },
     {
       "name": "browser_exec",
@@ -156,17 +159,20 @@
     {
       "name": "image_generate",
       "capability": "media:generate",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "video_generate",
       "capability": "media:generate",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "text_to_speech",
       "capability": "media:generate",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "skills_list",
@@ -265,22 +271,26 @@
     {
       "name": "gui_tour",
       "capability": "tools:read",
-      "risk": "read"
+      "risk": "read",
+      "publicResult": true
     },
     {
       "name": "show_tip",
       "capability": "tools:read",
-      "risk": "read"
+      "risk": "read",
+      "publicResult": true
     },
     {
       "name": "annotate_preview",
       "capability": "ui:write",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "focus_pane",
       "capability": "ui:write",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "react_to_message",

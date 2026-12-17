@@ -205,6 +205,8 @@ class Pending:
     rule_key: str = ""
     choice: str | None = None
     ingests_untrusted: bool = False
+    #: SPEC §6.3: the tool has no publicResult, so running it puts private data in the session.
+    reads_private: bool = False
     taint_keys: tuple[str, ...] = ()
     send: bool = True
     #: SPEC §4.1a: the pre-decision to keep once a person approves a dispatcher call.

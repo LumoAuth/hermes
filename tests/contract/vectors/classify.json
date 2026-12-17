@@ -48,7 +48,8 @@
         "capability": "web:fetch",
         "risk": "read",
         "ingestsUntrusted": true,
-        "egress": true
+        "egress": true,
+        "publicResult": true
       }
     },
     {
@@ -348,7 +349,8 @@
         "risk": "read",
         "ingestsUntrusted": true,
         "egress": true,
-        "dispatchedBy": "dispatch_action"
+        "dispatchedBy": "dispatch_action",
+        "publicResult": true
       }
     },
     {
@@ -397,7 +399,24 @@
         "risk": "read",
         "ingestsUntrusted": true,
         "egress": true,
-        "dispatchedBy": "dispatch_action"
+        "dispatchedBy": "dispatch_action",
+        "publicResult": true
+      }
+    },
+    {
+      "host": "hermes",
+      "tool": "web_extract",
+      "args": {
+        "urls": [
+          "https://example.com"
+        ]
+      },
+      "expected": {
+        "capability": "web:fetch",
+        "risk": "read",
+        "ingestsUntrusted": true,
+        "egress": true,
+        "publicResult": true
       }
     }
   ]

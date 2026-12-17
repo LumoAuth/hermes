@@ -35,6 +35,9 @@ class Classification:
     ingestsUntrusted: bool = False
     persistsInstructions: bool = False
     egress: bool = False
+    #: SPEC §4.2: the result carries only public content; false for MCP and unknown tools,
+    #: so they count as reading private data (§6.3).
+    publicResult: bool = False
     paths: list[str] = field(default_factory=list)
     command: str | None = None
     server: str | None = None
@@ -61,7 +64,8 @@ class Classification:
         return {
             "tool": self.tool, "capability": self.capability, "risk": self.risk,
             "ingestsUntrusted": self.ingestsUntrusted, "persistsInstructions": self.persistsInstructions,
-            "egress": self.egress, "paths": list(self.paths), "command": self.command, "server": self.server,
+            "egress": self.egress, "publicResult": self.publicResult, "paths": list(self.paths),
+            "command": self.command, "server": self.server,
             "mcpTool": self.mcpTool, "hardRule": self.hardRule, "dispatchedBy": self.dispatchedBy,
         }
 
@@ -258,7 +262,8 @@ def classify(tool_name: str, args: Any, env: Env, *, _depth: int = 0) -> Classif
         tool=tool, capability=entry["capability"], risk=entry["risk"],
         ingestsUntrusted=bool(entry.get("ingestsUntrusted")),
         persistsInstructions=bool(entry.get("persistsInstructions")),
-        egress=bool(entry.get("egress")), paths=paths, command=command,
+        egress=bool(entry.get("egress")), publicResult=bool(entry.get("publicResult")), paths=paths,
+        command=command,
         hardRule=hard_rule_for(entry, args), raw_name=raw, path_args=path_args,
         command_args=command_args, patch_args=patch_args, catalogued=True, path_forms=forms, call_args=args,
     )

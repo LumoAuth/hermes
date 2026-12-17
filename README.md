@@ -160,7 +160,7 @@ You still approve the agent in LumoAuth: setup prints the link and waits for you
 | **Tool calls** | It checks every call that goes through Hermes's tool hook: built-in tools, MCP tools (`mcp__<server>__<tool>`), plugin tools, the tools of `delegate_task` sub-agents and the tool calls that `execute_code` scripts make. For MCP and plugin tools, argument values that start with `/` or `~/` are checked as paths. |
 | **Its own files** | No setting, capability or approval lets the agent read the Guard's key, change Hermes's or the Guard's settings, turn plugins off, update Hermes or run `hermes plugins`, `hermes config` or `hermes lumoauth`. The agent may read Hermes's skills, but writing them as files is blocked. |
 | **Secrets on disk** | Reading or writing `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, browser profiles, Hermes's `.env`, `auth.json` and `mcp-tokens` is blocked. A `.env` or `*.pem` file elsewhere needs a person's approval. |
-| **Untrusted content** | After the agent reads a web page, search results, e-mail or chat messages, calls that send data out need approval, even when they are granted. Writing to memory or skills needs approval too. |
+| **Untrusted content** | After the agent reads a web page, search results, e-mail or chat messages, calls that send data out need approval, even when they are granted. `web_extract` counts as sending data out when the session has also read your files, memory or other private data, because a web address can carry that data. Browsing alone never asks. Writing to memory or skills needs approval too. |
 | **Identity** | The agent signs in with its own key pair (`private_key_jwt`). Its tokens work only with a short-lived key that this Hermes process holds (DPoP). The private key never leaves the machine, and there is no shared secret. |
 | **Kill switch** | When you suspend or delete the agent in LumoAuth, every tool call stops within one minute. `hermes lumoauth lock` stops them at once on this machine. |
 | **Audit trail** | When receipts are on, every decision becomes an entry in LumoAuth's audit log. The entry holds a SHA-256 digest of the arguments, never the arguments. |
@@ -332,7 +332,7 @@ The directory has mode `0700` and the files have mode `0600`. The agent can neit
 | `onUngranted` | `ask`, `block` | `ask` | Whether a call without a granted capability asks a person or is blocked. |
 | `taint.enabled` | `true`, `false` | `true` | Whether untrusted content raises the bar for later calls. |
 | `taint.windowSeconds` | 60 to 86400 | 1800 | How long a session stays marked after untrusted content. |
-| `taint.escalate` | risks, plus `egress` | `["external"]` | What needs approval after untrusted content. Strict: `["external", "execute", "egress"]`. |
+| `taint.escalate` | risks, plus `egress` | `["external"]` | What needs approval after untrusted content. Add `egress` to make `web_extract` ask after untrusted content even when the session has read no private data. Strict: `["external", "execute", "egress"]`. |
 | `refreshSeconds` | 30 to 600 | 60 | How often the capability list is refreshed. |
 | `offlineGraceSeconds` | 0 to 3600 | 300 | How long the last list stays valid when LumoAuth cannot be reached. |
 | `receipts` | `true`, `false` | `false` | Whether a receipt for each decision is sent to LumoAuth's audit log. Setup asks. |

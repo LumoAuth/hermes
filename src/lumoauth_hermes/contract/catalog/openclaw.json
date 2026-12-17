@@ -163,20 +163,23 @@
       "name": "web_search",
       "capability": "web:search",
       "risk": "read",
-      "ingestsUntrusted": true
+      "ingestsUntrusted": true,
+      "publicResult": true
     },
     {
       "name": "x_search",
       "capability": "web:search",
       "risk": "read",
-      "ingestsUntrusted": true
+      "ingestsUntrusted": true,
+      "publicResult": true
     },
     {
       "name": "web_fetch",
       "capability": "web:fetch",
       "risk": "read",
       "ingestsUntrusted": true,
-      "egress": true
+      "egress": true,
+      "publicResult": true
     },
     {
       "name": "browser",
@@ -326,47 +329,56 @@
     {
       "name": "tool_search",
       "capability": "tools:read",
-      "risk": "read"
+      "risk": "read",
+      "publicResult": true
     },
     {
       "name": "tool_describe",
       "capability": "tools:read",
-      "risk": "read"
+      "risk": "read",
+      "publicResult": true
     },
     {
       "name": "structured_output",
       "capability": "tools:read",
-      "risk": "read"
+      "risk": "read",
+      "publicResult": true
     },
     {
       "name": "progress_card",
       "capability": "ui:write",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "theme",
       "capability": "ui:write",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "dashboard",
       "capability": "ui:write",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "portal",
       "capability": "ui:write",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "canvas",
       "capability": "ui:write",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "show_widget",
       "capability": "ui:write",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "screen",
@@ -402,22 +414,26 @@
     {
       "name": "image_generate",
       "capability": "media:generate",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "music_generate",
       "capability": "media:generate",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "video_generate",
       "capability": "media:generate",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "tts",
       "capability": "media:generate",
-      "risk": "write"
+      "risk": "write",
+      "publicResult": true
     },
     {
       "name": "skill_library",

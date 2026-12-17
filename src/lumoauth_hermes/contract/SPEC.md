@@ -113,7 +113,7 @@ The Guard home is protected by §5 (no read, no write by the agent).
 | `decisionMode` | `local`, `server` | `local` | §6.2. `local` works on every plan (no Ask API calls). |
 | `approvals` | `auto`, `lumoauth`, `host`, `off` | `auto` | Where a person approves (§6.4). `off`: every call that needs approval is blocked. |
 | `onUngranted` | `ask`, `block` | `ask` | A call whose capability is not granted asks a person, or is blocked. |
-| `taint.escalate` | subset of risks (§4.2), plus `egress` | `["external"]` | Risks that need approval after untrusted input. `egress` adds the tools that can carry data out in a URL (`web_fetch`, browser tools) even when their risk is lower. Strict: `["external","execute","egress"]`. |
+| `taint.escalate` | subset of risks (§4.2), plus `egress` | `["external"]` | Risks that need approval after untrusted input. `egress` makes the tools that can carry data out in a URL (`web_fetch`, browser tools) ask after untrusted input even when their risk is lower; without it they ask only when the session also holds private data (§6.3). Strict: `["external","execute","egress"]`. |
 | `refreshSeconds` | 30–600 | 60 | How often the capability snapshot is refreshed. |
 | `offlineGraceSeconds` | 0–3600 | 300 | How long a snapshot may be used when LumoAuth cannot be reached. |
 | `receipts` | bool | `false` | Whether a receipt is sent for each decision (§7.4). Setup asks (§8.1). |
@@ -136,7 +136,7 @@ The plugin turns `(toolName, arguments)` into a **classification**:
 
 ```json
 { "tool": "write", "capability": "files:write", "risk": "write", "ingestsUntrusted": false,
-  "persistsInstructions": false, "egress": false, "paths": ["/home/ada/notes.md"],
+  "persistsInstructions": false, "egress": false, "publicResult": false, "paths": ["/home/ada/notes.md"],
   "command": null, "server": null, "mcpTool": null, "hardRule": null }
 ```
 
@@ -215,8 +215,15 @@ such a call the session is tainted (§6.3).
 
 `egress: true` marks tools that reach an address the model chooses (web
 pages, browsers): they can carry data out in a URL even when they only read.
-They are escalated under taint only when `taint.escalate` contains `egress`
-(off by default: a browsing agent would otherwise ask before every page).
+Under taint they are escalated when `taint.escalate` contains `egress`, or
+when the session also holds private data (§6.3). So by default, browsing
+alone never asks, but a page fetched after the agent read files, memory, mail
+or other private data does.
+
+`publicResult: true` marks tools whose result carries only public content
+(web search, a fetched page) or nothing about the owner (UI, generated
+media). Every other call that runs, including every MCP tool and every tool
+not in the catalog, counts as reading private data (§6.3).
 
 `persistsInstructions: true` marks tools that store text the model will read
 in later sessions (memory, personal instructions): while the session is
@@ -232,6 +239,7 @@ risk (for that word, lists are checked in the order `destructive`,
 `external`, `admin`, `write`, `read`); no listed word → `execute`. A base
 risk of `read` or `write` becomes `admin` when **any** word is in the
 `admin` list (`get_secret`, `list_permissions`).
+`publicResult` is always false for MCP tools.
 `ingestsUntrusted` is true for a tool whose risk is `read` when the server
 name contains a word of `untrustedServerWords` (mail, inbox, slack, discord,
 browser, web, fetch, search, …) or the tool name contains a word of
@@ -371,13 +379,14 @@ For every tool call, in this order (first match decides):
 4. **Snapshot** (§7.2): none, older than `refreshSeconds + offlineGraceSeconds`, or the agent is not `active` → `blocked` ("LumoAuth cannot confirm this agent's permissions"). This comes before any approval, so that suspending the agent in LumoAuth stops every call, including calls a person would be asked about.
    - A hard-rule approve from step 3 → step 7 with reason "protected".
 5. **Capability granted** (snapshot, or the server in `server` mode):
-   - if tainted and (the risk is in `taint.escalate`, or `egress` is in `taint.escalate` and the tool has `egress`, or the tool `persistsInstructions`) → step 7 with reason "after untrusted content";
+   - if tainted and (the risk is in `taint.escalate`, or the tool has `egress` and (`egress` is in `taint.escalate` or the session holds private data), or the tool `persistsInstructions`) → step 7 with reason "after untrusted content";
    - else → `allowed`.
 6. **Not granted**: `onUngranted: block` → `denied`; else, if tainted and the taint test of step 5 holds → step 7 with reason "after untrusted content"; else step 7 with reason "not granted".
 7. **Approval** (§6.4): approved → `approved`; refused → `refused`; no answer → `expired`; no channel / `approvals: off` → `denied` (reason given).
 
 After the decision, if the call ran and the tool `ingestsUntrusted`, the
-session becomes tainted (§6.3).
+session becomes tainted; if the call ran and the tool does not have
+`publicResult`, the session holds private data (§6.3).
 
 The block message given to the model MUST name the reason, and for steps 6/7
 how the owner can grant it permanently: "Ask the owner to add the capability
@@ -405,6 +414,13 @@ tainted for the whole window from then on, because that text stays in the
 model's context. While tainted, step 5
 escalates risks in `taint.escalate` to approval. Taint is per session, in
 memory, and is cleared on restart.
+
+A session **holds private data** for `taint.windowSeconds` after a call to a
+tool without `publicResult` ran (§4.2), tracked like taint. While the session
+is tainted and holds private data, tools with `egress` need approval even when
+`taint.escalate` does not contain `egress`: untrusted text could tell the
+model to put that data in a URL. This does not cover secrets the owner typed
+into the conversation; `"egress"` in `taint.escalate` does.
 
 ### 6.4 Approvals
 
