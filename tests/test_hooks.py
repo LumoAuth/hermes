@@ -480,6 +480,18 @@ def test_taint_approvals_are_never_remembered(tmp_path, mock):
     assert result["rule_key"].startswith("lumoauth:mcp:gmail:external:send_email:")
 
 
+def test_taint_outranks_not_granted_so_no_remembered_rule_key(tmp_path, mock):
+    mock.state.capabilities = ["web:search"]
+    s = set_up_guard(tmp_path, mock)
+    clean = s.guard.pre_tool_call(**call_kwargs("mcp__gmail__send_email", {"to": "a@example.com"}))
+    assert clean["rule_key"] == "lumoauth:mcp:gmail:external:send_email", "not granted: rememberable"
+    s.guard.pre_tool_call(**call_kwargs("web_search", {"query": "news"}, call_id="c2"))
+    tainted = s.guard.pre_tool_call(**call_kwargs("mcp__gmail__send_email", {"to": "a@example.com"}, call_id="c3"))
+    assert tainted["action"] == "approve"
+    assert tainted["message"].startswith("Why: After the agent read untrusted content")
+    assert tainted["rule_key"].startswith("lumoauth:mcp:gmail:external:send_email:"), "a fresh key every call"
+
+
 def test_push_network_error_falls_back_to_host_in_auto(tmp_path, mock, monkeypatch):
     s = set_up_guard(tmp_path, mock, canActOnBehalfOfUsers=True)
     assert s.guard.pre_tool_call(**call_kwargs("read_file", {"path": "a"})) is None  # snapshot loaded

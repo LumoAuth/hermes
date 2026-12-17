@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Security:** after the agent read untrusted content, an earlier "Allow always" for a capability that is not
+  granted no longer lets a call through without asking. Taint now applies to capabilities that are not granted
+  too, so such a call asks every time, with the reason "After the agent read untrusted content". This follows
+  the LumoAuth Guard contract: taint approvals are never remembered.
 - **Fixed:** the first tool call after setup could be blocked with "LumoAuth cannot confirm this agent's
   permissions", because the Guard was still fetching them. The call now waits for that answer, at most 5
   seconds. When the answer does not come or is an error, the call is blocked, as before.

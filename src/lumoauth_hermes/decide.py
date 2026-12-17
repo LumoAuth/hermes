@@ -118,16 +118,21 @@ def decide(
         asked = granted is not None
     if granted is None:
         granted = any_covers(snapshot.capabilities, capability)
+    taint = config.taint
+    escalates = tainted and taint.enabled and (
+        risk in taint.escalate or ("egress" in taint.escalate and egress) or persists_instructions
+    )
     if granted:
-        taint = config.taint
-        if tainted and taint.enabled and (
-            risk in taint.escalate or ("egress" in taint.escalate and egress) or persists_instructions
-        ):
+        if escalates:
             return _approval(config, "tainted")
         return Decision(ALLOW, "granted", asked_server=asked)
-    # 6. Not granted.
+    # 6. Not granted. Taint outranks "not granted", so a remembered answer
+    #    (which only covers not_granted approvals, SPEC §6.4) never lets a
+    #    tainted call through.
     if config.on_ungranted == "block":
         return Decision(BLOCK, "not_granted", asked_server=asked)
+    if escalates:
+        return _approval(config, "tainted")
     # 7. Approval.
     return _approval(config, "not_granted")
 

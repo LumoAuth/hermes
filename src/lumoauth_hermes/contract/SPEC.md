@@ -373,7 +373,7 @@ For every tool call, in this order (first match decides):
 5. **Capability granted** (snapshot, or the server in `server` mode):
    - if tainted and (the risk is in `taint.escalate`, or `egress` is in `taint.escalate` and the tool has `egress`, or the tool `persistsInstructions`) → step 7 with reason "after untrusted content";
    - else → `allowed`.
-6. **Not granted**: `onUngranted: block` → `denied`; else step 7 with reason "not granted".
+6. **Not granted**: `onUngranted: block` → `denied`; else, if tainted and the taint test of step 5 holds → step 7 with reason "after untrusted content"; else step 7 with reason "not granted".
 7. **Approval** (§6.4): approved → `approved`; refused → `refused`; no answer → `expired`; no channel / `approvals: off` → `denied` (reason given).
 
 After the decision, if the call ran and the tool `ingestsUntrusted`, the
@@ -453,7 +453,9 @@ others sorted by name (Unicode code point order), and the value of any argument 
 `not_granted`. Approvals for a hard rule (`hard_rule_approve`) or for taint
 (`tainted`) are asked every time: a person's earlier "always" for sending
 e-mail must not let an injected request send e-mail after the agent read a
-web page.
+web page. This holds whether the capability is granted or not: for a capability
+that is not granted, the taint test outranks "not granted" (§6.1 step 6), so a
+remembered answer never covers a call that taint would escalate.
 
 - OpenClaw: `allow-always` is not persisted by the host; the Guard keeps it
   in memory for the session and capability, and offers it only for

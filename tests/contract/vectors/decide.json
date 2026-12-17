@@ -264,6 +264,97 @@
       }
     },
     {
+      "id": "tainted-not-granted-external",
+      "classification": {
+        "capability": "messages:send",
+        "risk": "external"
+      },
+      "tainted": true,
+      "expected": {
+        "outcome": "approve",
+        "reason": "tainted"
+      }
+    },
+    {
+      "id": "tainted-not-granted-persists-instructions",
+      "classification": {
+        "capability": "memory:write",
+        "risk": "write",
+        "persistsInstructions": true
+      },
+      "tainted": true,
+      "expected": {
+        "outcome": "approve",
+        "reason": "tainted"
+      }
+    },
+    {
+      "id": "tainted-not-granted-egress-strict",
+      "classification": {
+        "capability": "web:fetch",
+        "risk": "read",
+        "egress": true
+      },
+      "tainted": true,
+      "config": {
+        "taint": {
+          "enabled": true,
+          "windowSeconds": 1800,
+          "escalate": [
+            "external",
+            "execute",
+            "egress"
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "approve",
+        "reason": "tainted"
+      }
+    },
+    {
+      "id": "tainted-not-granted-write-not-escalated",
+      "classification": {
+        "capability": "files:write",
+        "risk": "write"
+      },
+      "tainted": true,
+      "expected": {
+        "outcome": "approve",
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "tainted-not-granted-block-mode",
+      "classification": {
+        "capability": "messages:send",
+        "risk": "external"
+      },
+      "tainted": true,
+      "config": {
+        "onUngranted": "block"
+      },
+      "expected": {
+        "outcome": "block",
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "tainted-not-granted-approvals-off",
+      "classification": {
+        "capability": "messages:send",
+        "risk": "external"
+      },
+      "tainted": true,
+      "config": {
+        "approvals": "off"
+      },
+      "expected": {
+        "outcome": "block",
+        "reason": "approvals_off"
+      }
+    },
+    {
       "id": "tainted-external",
       "classification": {
         "capability": "messages:send",
