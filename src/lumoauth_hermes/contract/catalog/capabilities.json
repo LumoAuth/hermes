@@ -1,5 +1,5 @@
 {
-  "$comment": "Every built-in capability that a host catalog may name, with the label shown on the LumoAuth enrollment page and its risk (SPEC §4.2). MCP capabilities (mcp:<server>:<risk>:*) are generated per server from mcpRiskLabels.",
+  "$comment": "Every built-in capability that a host catalog may name, with the label shown on the LumoAuth enrollment page and its risk (SPEC §4.2). MCP capabilities (mcp:<server>:<risk>:*) are generated per server from mcpRiskLabels. 'tiers' is the normative list of risk tiers (SPEC §4.2): the name, the meaning (the sentence that other parts of LumoAuth quote), the label of the tier capability tier:<name> on the enrollment page of the host 'sdk' (§11.5), and the impact of an approval request (§6.4). 'effects' is the normative list of what a rule does with a call.",
   "capabilities": {
     "files:read": {
       "label": "Read files",
@@ -133,5 +133,42 @@
     "destructive": "{server}: tools that delete",
     "execute": "{server}: tools that run code or are not recognised",
     "admin": "{server}: tools that change settings or permissions"
+  },
+  "tiers": {
+    "read": {
+      "meaning": "Reads data. Changes nothing.",
+      "label": "Tools that only read",
+      "impact": "low"
+    },
+    "write": {
+      "meaning": "Creates or changes data that the agent works on.",
+      "label": "Tools that create or change data",
+      "impact": "medium"
+    },
+    "execute": {
+      "meaning": "Runs code or commands, or is a tool that LumoAuth does not recognise.",
+      "label": "Tools that run code or commands, and tools that are not recognised",
+      "impact": "high"
+    },
+    "external": {
+      "meaning": "Sends data out, or acts toward other people or systems: messages, payments, orders, publishing.",
+      "label": "Tools that send data out or act toward other people and systems",
+      "impact": "high"
+    },
+    "destructive": {
+      "meaning": "Deletes data, or changes it in a way that cannot be undone.",
+      "label": "Tools that delete data or cannot be undone",
+      "impact": "critical"
+    },
+    "admin": {
+      "meaning": "Changes settings, permissions, credentials, schedules or the agent itself.",
+      "label": "Tools that change settings, permissions or credentials",
+      "impact": "critical"
+    }
+  },
+  "effects": {
+    "allow": "The call runs.",
+    "ask": "The call waits until a person approves this one call.",
+    "block": "The call does not run."
   }
 }

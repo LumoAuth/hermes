@@ -176,6 +176,48 @@ def test_person_refuses_and_the_tool_does_not_run(hermes, monkeypatch):
     assert (receipt["decision"], receipt["outcome"]) == ("refused", "not_run")
 
 
+def _use_lumoauth_approvals(os_home: Path) -> None:
+    home = GuardHome(os_home / ".lumoauth" / "guard" / "hermes")
+    data = json.loads(home.config_path.read_text(encoding="utf-8"))
+    home.write_config({**data, "approvals": "lumoauth"})
+
+
+def test_lumoauth_approval_is_redeemed_for_the_exact_call_before_the_tool_runs(hermes):
+    from lumoauth_hermes.canonical import call_sha256
+
+    load, mock, os_home, project = hermes
+    _use_lumoauth_approvals(os_home)
+    _manager, guard = load()
+    guard.sleep = lambda _seconds: None
+    mock.state.approval_statuses.extend(["approved"])
+    args = {"path": "out.txt", "content": "approved content"}
+    result = _call("write_file", args)
+    assert (project / "out.txt").read_text() == "approved content", result
+    digest = call_sha256("write_file", args)
+    assert mock.state.approvals[0]["authorization_details"] == {"type": "files", "actions": ["write"],
+                                                                "call_sha256": digest}
+    [redeem] = mock.state.redeems
+    assert redeem["body"] == {"call_sha256": digest} and redeem["scheme"] == "DPoP"
+    assert mock.state.errors == []
+
+
+def test_lumoauth_approval_that_is_not_redeemed_does_not_run_the_tool(hermes):
+    load, mock, os_home, project = hermes
+    _use_lumoauth_approvals(os_home)
+    _manager, guard = load()
+    guard.sleep = lambda _seconds: None
+    mock.state.approval_statuses.extend(["approved", "approved"])
+    mock.state.redeem_responses.append((409, {"redeemed": False, "error": "grant_used"}))
+    result = _call("write_file", {"path": "used.txt", "content": "x"})
+    assert not (project / "used.txt").exists()
+    assert "Blocked by LumoAuth Guard" in result and "grant_used" in result, result
+    # A LumoAuth without the redeem request: the approval does not let the call run either.
+    mock.state.redeem_route = False
+    result = _call("write_file", {"path": "unbound.txt", "content": "x"}, call_id="call-2")
+    assert not (project / "unbound.txt").exists()
+    assert "cannot bind an approval to one call" in result, result
+
+
 def test_no_person_present_means_blocked(hermes):
     load, _mock, _home, project = hermes
     load()

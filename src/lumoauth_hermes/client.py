@@ -317,6 +317,13 @@ class AgentClient:
     def approval_status(self, approval_token: str, timeout: float | None = None) -> httpx.Response:
         return self.request("GET", f"/agents/me/approvals/{quote(approval_token, safe='')}/status", timeout=timeout)
 
+    def redeem_approval(self, approval_token: str, call_sha256: str,
+                        timeout: float | None = None) -> httpx.Response:
+        """Use an approval for one exact call (SPEC §11.7). ``binding.redeem_approved_call`` reads the answer:
+        the call may run only after status 200 with ``"redeemed": true``."""
+        return self.request("POST", f"/agents/me/approvals/{quote(approval_token, safe='')}/redeem",
+                            json_body={"call_sha256": call_sha256}, timeout=timeout)
+
 
 # -- Enrollment (SPEC §8.2): no credential -------------------------------------
 

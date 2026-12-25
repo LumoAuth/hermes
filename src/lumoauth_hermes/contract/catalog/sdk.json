@@ -1,0 +1,104 @@
+{
+  "$comment": "The host 'sdk' (SPEC §11): the Guard as a library in the LumoAuth SDKs, for agents built on a framework. There is no list of built-in tools: a tool is classified from the developer's label, its name, its description and its annotations (§11.3). This file holds the data that the classification and the hard rules of that host use.",
+  "host": "sdk",
+  "mcp": {
+    "separator": "__",
+    "prefix": "mcp__"
+  },
+  "tierCapabilityPrefix": "tier",
+  "description": {
+    "$comment": "§11.3 step 2: when no word of the name is in a verb list, the first 'maxWords' words of the description are read. A description word matches a list entry when it is equal to it, or equal to it followed by one of 'suffixes'.",
+    "maxWords": 40,
+    "suffixes": [
+      "s",
+      "es"
+    ]
+  },
+  "persistWords": [
+    "memory",
+    "memories",
+    "remember",
+    "memorize",
+    "instruction",
+    "instructions",
+    "skill",
+    "skills",
+    "persona",
+    "prompt",
+    "prompts"
+  ],
+  "defaultPathArgs": [
+    "path",
+    "paths",
+    "file",
+    "files",
+    "filename",
+    "filepath",
+    "file_path",
+    "file_name",
+    "dir",
+    "directory",
+    "folder",
+    "cwd",
+    "workdir",
+    "source",
+    "src",
+    "destination",
+    "dest",
+    "dst",
+    "target"
+  ],
+  "pathPrefixes": [
+    "/",
+    "~",
+    "$",
+    "./",
+    "../",
+    "file://"
+  ],
+  "defaultCommandArgs": [
+    "command",
+    "cmd",
+    "code",
+    "script",
+    "shell",
+    "bash",
+    "sql"
+  ],
+  "packages": {
+    "python": [
+      "lumoauth"
+    ],
+    "npm": [
+      "@lumoauth/agent",
+      "@lumoauth/shared"
+    ]
+  },
+  "adminCommands": [
+    "lumoauth-guard"
+  ],
+  "adminModules": [
+    "lumoauth.guard"
+  ],
+  "protectedVariables": [
+    "LUMOAUTH_HOME",
+    "LUMOAUTH_GUARD_HOME",
+    "LUMOAUTH_AGENT_PROFILE",
+    "LUMOAUTH_URL",
+    "LUMOAUTH_ORG_ID",
+    "LUMOAUTH_CUSTOM_DOMAIN"
+  ],
+  "approvalLimits": {
+    "$comment": "§11.7: at most 'perMinute' approval requests per session in 60 seconds; after 'lockAfterRefusals' requests in a row that a person refused or did not answer, the session asks nobody for 'lockSeconds'.",
+    "perMinute": 6,
+    "lockAfterRefusals": 3,
+    "lockSeconds": 300
+  },
+  "names": {
+    "$comment": "§11.3: the names that LumoAuth can authorize (the limits of sdk-contract/vectors/tool-names.json). A tool's own name and the name of an MCP server hold 1 to 'maxBytes' bytes of UTF-8, none of 'forbidden', and no control character (Unicode category Cc: U+0000 to U+001F and U+007F to U+009F; 'controlCharacters' is false). The name as the model sees it holds at most 'maxCharacters' characters. A Guard never shortens a name: a call of a tool with another name is blocked.",
+    "maxBytes": 80,
+    "maxCharacters": 128,
+    "forbidden": ["/", ":", "#", "*"],
+    "controlCharacters": false
+  }
+}

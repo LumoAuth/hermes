@@ -55,10 +55,23 @@ class MockState:
     ask_status: int = 200
     approvals: list[dict[str, Any]] = field(default_factory=list)
     approval_create_status: int = 201
-    #: ``delivery`` of the 201 answer; None leaves it out (an older server).
-    approval_delivery: list[str] | None = field(default_factory=lambda: ["push"])
+    #: ``delivery`` of the 201 answer; None leaves it out (an older server). The default is an owner
+    #: without the LumoAuth app and without an approval channel: the request is only in the inbox.
+    approval_delivery: list[str] | None = field(default_factory=lambda: ["inbox"])
     approval_statuses: deque = field(default_factory=deque)
     approval_polls: int = 0
+    #: ``error`` of a create answer that is not 201/202 (default: by status).
+    approval_create_error: str | None = None
+    #: What the server keeps per approval token: the digest of the call, the status, the uses.
+    approval_records: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Every redeem request: token, body, Authorization scheme, whether a DPoP proof came with it.
+    redeems: list[dict[str, Any]] = field(default_factory=list)
+    #: Answers to give before the real rule: ``(status, body)``; a dict is sent as JSON, a str as HTML.
+    redeem_responses: deque = field(default_factory=deque)
+    #: False: a server that does not know the redeem request (404, not JSON).
+    redeem_route: bool = True
+    #: True: the connection is closed without an answer.
+    redeem_drop: bool = False
     enrollments: list[dict[str, Any]] = field(default_factory=list)
     enroll_polls: deque = field(default_factory=deque)  # sequence of "pending", "slow_down", "denied", "expired", "ok"
     enroll_result: dict[str, Any] = field(default_factory=dict)
@@ -198,6 +211,26 @@ class MockLumoAuth:
             if "occurred_at" in call and not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z",
                                                           call["occurred_at"]):
                 return f"calls[{index}].occurred_at"
+        return None
+
+    def check_authorization_details(self, details: Any) -> str | None:
+        """The server's rules for ``authorization_details`` of an approval request (None: accepted)."""
+        if details is None:
+            return None
+        if not isinstance(details, dict):
+            return "authorization_details must be an object"
+        unknown = set(details) - {"type", "actions", "identifier", "amount", "currency", "max_uses", "call_sha256"}
+        if unknown:
+            return f"authorization_details: unknown member {', '.join(sorted(unknown))}"
+        if not isinstance(details.get("type"), str) or not 0 < len(details["type"]) <= 128:
+            return "authorization_details.type"
+        actions = details.get("actions", [])
+        if not isinstance(actions, list) or len(actions) > 20 or any(
+                not isinstance(a, str) or not 0 < len(a) <= 128 for a in actions):
+            return "authorization_details.actions"
+        if "call_sha256" in details and not (isinstance(details["call_sha256"], str)
+                                             and re.fullmatch(r"[0-9a-f]{64}", details["call_sha256"])):
+            return "authorization_details.call_sha256"
         return None
 
     def _handler(self):
@@ -340,26 +373,90 @@ class MockLumoAuth:
                     return
                 if path == f"{prefix}/agents/me/approvals":
                     st.approvals.append(body)
+                    if "on_behalf_of" in body:
+                        # The plugin asks the agent's own owner: a request that names a user is a regression.
+                        mock._fail("approval request carries on_behalf_of")
+                        self._send(403, {"error": "delegation_not_permitted"})
+                        return
                     code = st.approval_create_status
                     ttl = body.get("expires_in", 120)
                     if not isinstance(ttl, int) or not 60 <= ttl <= 600:
                         self._send(400, {"error": "invalid_request", "error_description": "expires_in"})
                         return
+                    problem = mock.check_authorization_details(body.get("authorization_details"))
+                    if problem:
+                        self._send(400, {"error": "invalid_request", "error_description": problem})
+                        return
                     if code == 201:
                         expires = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() + ttl))
-                        answer = {"approval_token": "apr_" + secrets.token_hex(8), "status": "pending",
+                        token = "apr_" + secrets.token_hex(8)
+                        details = body.get("authorization_details") or {}
+                        st.approval_records[token] = {"call_sha256": details.get("call_sha256"),
+                                                      "status": "pending", "uses": 0}
+                        answer = {"approval_token": token, "status": "pending",
                                   "expires_at": expires, "task_id": body.get("task_id"), "impact": body.get("impact")}
                         if st.approval_delivery is not None:
                             answer["delivery"] = st.approval_delivery
+                            answer["approval_url"] = f"{mock.base}/orgs/{ORG}/account/agent-actions/{token[4:]}"
                         self._send(201, answer)
                     elif code == 202:
                         self._send(202, {"status": "email_fallback_sent"})
                     elif code == 403:
-                        self._send(403, {"error": "delegation_not_permitted"})
+                        self._send(403, {"error": st.approval_create_error or "delegation_not_permitted"})
                     else:
-                        self._send(code, {"error": "no_enrolled_device"})
+                        self._send(code, {"error": st.approval_create_error or "no_enrolled_device"})
+                    return
+                match = re.fullmatch(rf"{prefix}/agents/me/approvals/([^/]+)/redeem", path)
+                if match and st.redeem_route:
+                    self._redeem(match.group(1), body)
+                    return
+                if match:
+                    # A server that does not have the redeem request: its "no such page" answer.
+                    self._send_raw(404, "<html><body><h1>404 Not Found</h1></body></html>")
                     return
                 self._send(404, {"error": "not_found"})
+
+            def _send_raw(self, status: int, text: str) -> None:
+                data = text.encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _redeem(self, token: str, body: Any) -> None:
+                """The answers of AgentApprovalController::redeem for an approval that holds a digest."""
+                st = mock.state
+                st.redeems.append({"token": token, "body": body,
+                                   "scheme": self.headers.get("Authorization", "").partition(" ")[0],
+                                   "dpop": bool(self.headers.get("DPoP"))})
+                if st.redeem_drop:
+                    self.close_connection = True
+                    return
+                if st.redeem_responses:
+                    status, answer = st.redeem_responses.popleft()
+                    if isinstance(answer, str):
+                        self._send_raw(status, answer)
+                    else:
+                        self._send(status, answer)
+                    return
+                if not isinstance(body, dict) or set(body) - {"call_sha256", "amount", "currency"}:
+                    self._send(400, {"redeemed": False, "error": "invalid_request"})
+                    return
+                record = st.approval_records.get(token)
+                if record is None:
+                    self._send(404, {"redeemed": False, "error": "not_found"})
+                elif record["status"] != "approved":
+                    self._send(409, {"redeemed": False, "error": "not_approved"})
+                elif record["call_sha256"] and "call_sha256" not in body:
+                    self._send(400, {"redeemed": False, "error": "call_required"})
+                elif record["call_sha256"] and body["call_sha256"] != record["call_sha256"]:
+                    self._send(409, {"redeemed": False, "error": "call_mismatch"})
+                elif record["uses"] >= 1:
+                    self._send(409, {"redeemed": False, "error": "grant_used"})
+                else:
+                    record["uses"] += 1
+                    self._send(200, {"redeemed": True, "approval_token": token, "remaining_uses": 0})
 
             def _check_enrollment(self, body: dict[str, Any]) -> str | None:
                 if not isinstance(body.get("name"), str) or not 0 < len(body["name"]) <= 100:
@@ -403,6 +500,8 @@ class MockLumoAuth:
                 if match:
                     st.approval_polls += 1
                     status = st.approval_statuses.popleft() if st.approval_statuses else "pending"
+                    if match.group(1) in st.approval_records:
+                        st.approval_records[match.group(1)]["status"] = status
                     self._send(200, {"approval_token": match.group(1), "status": status})
                     return
                 self._send(404, {"error": "not_found"})

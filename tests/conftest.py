@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import socket
 import stat
 import sys
 from pathlib import Path
@@ -60,6 +62,85 @@ def hermes_home(tmp_path, monkeypatch) -> Path:
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
     return home
+
+
+# ── No test may reach a host that is not this machine ───────────────────────
+
+class NonLocalConnection(RuntimeError):
+    """A test tried to resolve or reach a host that is not loopback."""
+
+
+#: What the guard stopped during the current test. A test fails when this is not empty at its end,
+#: also when the code under test caught the error.
+NETWORK_VIOLATIONS: list[str] = []
+
+
+def _is_loopback(host: object) -> bool:
+    if isinstance(host, (bytes, bytearray)):
+        host = bytes(host).decode("ascii", "replace")
+    if not isinstance(host, str):
+        return False
+    host = host.strip("[]").split("%", 1)[0]
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _refuse(what: str) -> None:
+    NETWORK_VIOLATIONS.append(what)
+    raise NonLocalConnection(f"{what}: tests may only use loopback (127.0.0.1, ::1, localhost)")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _loopback_only():
+    """Every connection and every name lookup of the suite must stay on this machine."""
+    real_connect, real_connect_ex, real_getaddrinfo = socket.socket.connect, socket.socket.connect_ex, \
+        socket.getaddrinfo
+
+    def check(sock: socket.socket, address: object) -> None:
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
+            host = address[0] if isinstance(address, tuple) and address else address
+            if not _is_loopback(host):
+                _refuse(f"connection to {host!r}")
+
+    def connect(self, address):
+        check(self, address)
+        return real_connect(self, address)
+
+    def connect_ex(self, address):
+        check(self, address)
+        return real_connect_ex(self, address)
+
+    def getaddrinfo(host, *args, **kwargs):
+        if host is not None and not _is_loopback(host):
+            _refuse(f"name lookup of {host!r}")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    socket.socket.connect, socket.socket.connect_ex, socket.getaddrinfo = connect, connect_ex, getaddrinfo
+    try:
+        yield
+    finally:
+        socket.socket.connect, socket.socket.connect_ex, socket.getaddrinfo = real_connect, real_connect_ex, \
+            real_getaddrinfo
+
+
+@pytest.fixture(autouse=True)
+def _no_host_but_loopback(_loopback_only):
+    NETWORK_VIOLATIONS.clear()
+    yield
+    stopped = list(NETWORK_VIOLATIONS)
+    NETWORK_VIOLATIONS.clear()
+    if stopped:
+        pytest.fail("this test tried to leave the machine: " + "; ".join(stopped))
+
+
+@pytest.fixture
+def network_violations() -> list[str]:
+    """The list that the guard fills, for the test of the guard itself."""
+    return NETWORK_VIOLATIONS
 
 
 def file_mode(path: Path) -> int:

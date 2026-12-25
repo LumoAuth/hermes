@@ -1,5 +1,5 @@
 {
-  "description": "SPEC §4: (host, tool name, arguments) -> classification. Fields not listed in 'expected' must be false / null / empty. 'paths' are absolute after resolution with the environment of vectors/environment.json. 'dispatchedBy' names the wrapper when the call came through a dispatcher tool (SPEC §4.1a).",
+  "description": "SPEC §4: (host, tool name, arguments) -> classification. Fields not listed in 'expected' must be false / null / empty. 'paths' are absolute after resolution with the environment of vectors/environment.json. 'dispatchedBy' names the wrapper when the call came through a dispatcher tool (SPEC §4.1a). Cases with host 'sdk' (SPEC §11.3) have no catalog: a case gives the tool's name and, optionally, 'description', 'annotations', 'label' (the developer's label, camelCase members) and 'server' (the MCP server that the adapter names); 'expected.tierCapability' is the tier capability, null for an MCP tool; the environment is the 'sdk' part of vectors/environment.json.",
   "cases": [
     {
       "host": "openclaw",
@@ -417,6 +417,715 @@
         "ingestsUntrusted": true,
         "egress": true,
         "publicResult": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_weather",
+      "description": "Get the weather for a city.",
+      "args": {
+        "city": "Oslo"
+      },
+      "expected": {
+        "capability": "tool:get_weather",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "listOpenOrders",
+      "args": {},
+      "expected": {
+        "capability": "tool:listopenorders",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "update_ticket",
+      "args": {
+        "id": "T-1",
+        "status": "open"
+      },
+      "expected": {
+        "capability": "tool:update_ticket",
+        "risk": "write",
+        "tierCapability": "tier:write"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "send_email",
+      "args": {
+        "to": "alex@example.com",
+        "subject": "Report"
+      },
+      "expected": {
+        "capability": "tool:send_email",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "delete_customer",
+      "args": {
+        "id": "c_1"
+      },
+      "expected": {
+        "capability": "tool:delete_customer",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "rotate_api_keys",
+      "args": {},
+      "expected": {
+        "capability": "tool:rotate_api_keys",
+        "risk": "admin",
+        "tierCapability": "tier:admin"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_secret",
+      "args": {
+        "name": "db"
+      },
+      "expected": {
+        "capability": "tool:get_secret",
+        "risk": "admin",
+        "tierCapability": "tier:admin"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "run_python",
+      "args": {
+        "code": "print(1)"
+      },
+      "expected": {
+        "capability": "tool:run_python",
+        "risk": "execute",
+        "tierCapability": "tier:execute",
+        "command": "print(1)"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "weather",
+      "description": "Fetches the current weather for a city.",
+      "args": {
+        "city": "Oslo"
+      },
+      "expected": {
+        "capability": "tool:weather",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "refund",
+      "description": "Sends money back to the customer for an order.",
+      "args": {
+        "order": "o_1"
+      },
+      "expected": {
+        "capability": "tool:refund",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "cleanup",
+      "description": "Removes old rows from the orders table.",
+      "args": {},
+      "expected": {
+        "capability": "tool:cleanup",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "calculator",
+      "description": "Evaluate a math expression.",
+      "args": {
+        "expression": "1+1"
+      },
+      "expected": {
+        "capability": "tool:calculator",
+        "risk": "execute",
+        "tierCapability": "tier:execute"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "frobnicate",
+      "args": {},
+      "expected": {
+        "capability": "tool:frobnicate",
+        "risk": "execute",
+        "tierCapability": "tier:execute"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_orders",
+      "description": "Delete nothing. Lists the orders.",
+      "args": {},
+      "expected": {
+        "capability": "tool:get_orders",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "frobnicate",
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "args": {},
+      "expected": {
+        "capability": "tool:frobnicate",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "update_ticket",
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "args": {},
+      "expected": {
+        "capability": "tool:update_ticket",
+        "risk": "write",
+        "tierCapability": "tier:write"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "frobnicate",
+      "annotations": {
+        "destructiveHint": true
+      },
+      "args": {},
+      "expected": {
+        "capability": "tool:frobnicate",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_report",
+      "annotations": {
+        "destructiveHint": true
+      },
+      "args": {},
+      "expected": {
+        "capability": "tool:get_report",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "rotate_api_keys",
+      "annotations": {
+        "destructiveHint": true
+      },
+      "args": {},
+      "expected": {
+        "capability": "tool:rotate_api_keys",
+        "risk": "admin",
+        "tierCapability": "tier:admin"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "lookup_page",
+      "annotations": {
+        "openWorldHint": true
+      },
+      "args": {
+        "id": "7"
+      },
+      "expected": {
+        "capability": "tool:lookup_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "send_email",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": true
+      },
+      "args": {},
+      "expected": {
+        "capability": "tool:send_email",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "delete_customer",
+      "label": {
+        "risk": "read"
+      },
+      "args": {
+        "id": "c_1"
+      },
+      "expected": {
+        "capability": "tool:delete_customer",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "create_refund",
+      "label": {
+        "capability": "refunds:create",
+        "risk": "external"
+      },
+      "args": {
+        "order_id": "o_1",
+        "amount": "50.00"
+      },
+      "expected": {
+        "capability": "refunds:create",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_weather",
+      "label": {
+        "capability": "Weather:Read"
+      },
+      "args": {},
+      "expected": {
+        "capability": "weather:read",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "search_docs",
+      "label": {
+        "ingestsUntrusted": false
+      },
+      "args": {
+        "query": "x"
+      },
+      "expected": {
+        "capability": "tool:search_docs",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_ticket",
+      "label": {
+        "ingestsUntrusted": true,
+        "publicResult": true
+      },
+      "args": {
+        "id": "1"
+      },
+      "expected": {
+        "capability": "tool:get_ticket",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "publicResult": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_weather",
+      "label": {
+        "egress": true
+      },
+      "args": {
+        "city": "Oslo"
+      },
+      "expected": {
+        "capability": "tool:get_weather",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "egress": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "note",
+      "label": {
+        "risk": "write",
+        "pathArgs": [
+          "file"
+        ]
+      },
+      "args": {
+        "file": "notes/todo.md"
+      },
+      "expected": {
+        "capability": "tool:note",
+        "risk": "write",
+        "tierCapability": "tier:write",
+        "paths": [
+          "/home/ada/app/notes/todo.md"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "tool_x",
+      "label": {
+        "commandArgs": [
+          "input"
+        ]
+      },
+      "args": {
+        "input": "ls"
+      },
+      "expected": {
+        "capability": "tool:tool_x",
+        "risk": "execute",
+        "tierCapability": "tier:execute",
+        "command": "ls"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "run_python",
+      "label": {
+        "commandArgs": []
+      },
+      "args": {
+        "code": "print(1)"
+      },
+      "expected": {
+        "capability": "tool:run_python",
+        "risk": "execute",
+        "tierCapability": "tier:execute"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "web_search",
+      "description": "Search the web.",
+      "args": {
+        "query": "x"
+      },
+      "expected": {
+        "capability": "tool:web_search",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": "https://example.com/a"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "egress": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "post_webhook",
+      "args": {
+        "url": "https://example.com/hook"
+      },
+      "expected": {
+        "capability": "tool:post_webhook",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "save_memory",
+      "args": {
+        "text": "x"
+      },
+      "expected": {
+        "capability": "tool:save_memory",
+        "risk": "write",
+        "tierCapability": "tier:write",
+        "persistsInstructions": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "read_memory",
+      "args": {},
+      "expected": {
+        "capability": "tool:read_memory",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "update_system_prompt",
+      "args": {
+        "text": "x"
+      },
+      "expected": {
+        "capability": "tool:update_system_prompt",
+        "risk": "write",
+        "tierCapability": "tier:write",
+        "persistsInstructions": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "read_file",
+      "args": {
+        "path": "~/notes/todo.md"
+      },
+      "expected": {
+        "capability": "tool:read_file",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "paths": [
+          "/home/ada/notes/todo.md"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "summarize",
+      "args": {
+        "input": {
+          "files": [
+            "/etc/hosts",
+            "relative.txt"
+          ]
+        }
+      },
+      "expected": {
+        "capability": "tool:summarize",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "paths": [
+          "/etc/hosts"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "read_file",
+      "args": {
+        "path": "docs/readme.md"
+      },
+      "expected": {
+        "capability": "tool:read_file",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "paths": [
+          "/home/ada/app/docs/readme.md"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_page",
+      "args": {
+        "target": "https://example.com/a",
+        "note": "$HOME/x.txt"
+      },
+      "expected": {
+        "capability": "tool:get_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "egress": true,
+        "paths": [
+          "/home/ada/x.txt"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "mcp__github__list_issues",
+      "args": {
+        "repo": "a/b"
+      },
+      "expected": {
+        "capability": "mcp:github:read:list_issues",
+        "risk": "read",
+        "tierCapability": null,
+        "ingestsUntrusted": true,
+        "server": "github",
+        "mcpTool": "list_issues"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "list_issues",
+      "server": "github",
+      "args": {},
+      "expected": {
+        "capability": "mcp:github:read:list_issues",
+        "risk": "read",
+        "tierCapability": null,
+        "ingestsUntrusted": true,
+        "server": "github",
+        "mcpTool": "list_issues"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "mcp__github__create_issue",
+      "server": "github",
+      "args": {},
+      "expected": {
+        "capability": "mcp:github:write:create_issue",
+        "risk": "write",
+        "tierCapability": null,
+        "server": "github",
+        "mcpTool": "create_issue"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "create_issue",
+      "server": "GitHub Enterprise",
+      "args": {},
+      "expected": {
+        "capability": "mcp:github_enterprise:write:create_issue",
+        "risk": "write",
+        "tierCapability": null,
+        "server": "github_enterprise",
+        "mcpTool": "create_issue"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_file",
+      "description": "Deletes a file.",
+      "server": "filesystem",
+      "args": {
+        "path": "/tmp/a.txt"
+      },
+      "expected": {
+        "capability": "mcp:filesystem:read:get_file",
+        "risk": "read",
+        "tierCapability": null,
+        "paths": [
+          "/tmp/a.txt"
+        ],
+        "server": "filesystem",
+        "mcpTool": "get_file"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "do_thing",
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "server": "acme",
+      "args": {},
+      "expected": {
+        "capability": "mcp:acme:execute:do_thing",
+        "risk": "execute",
+        "tierCapability": null,
+        "server": "acme",
+        "mcpTool": "do_thing"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "get_thing",
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "server": "acme",
+      "args": {},
+      "expected": {
+        "capability": "mcp:acme:read:get_thing",
+        "risk": "read",
+        "tierCapability": null,
+        "ingestsUntrusted": true,
+        "server": "acme",
+        "mcpTool": "get_thing"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "mcp__acme__",
+      "args": {},
+      "expected": {
+        "capability": "tool:mcp__acme__",
+        "risk": "execute",
+        "tierCapability": "tier:execute"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "list_issues",
+      "label": {
+        "capability": "issues:read"
+      },
+      "server": "github",
+      "args": {},
+      "expected": {
+        "capability": "issues:read",
+        "risk": "read",
+        "tierCapability": null,
+        "ingestsUntrusted": true,
+        "server": "github",
+        "mcpTool": "list_issues"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "Send Email!",
+      "args": {},
+      "expected": {
+        "capability": "tool:send_email_",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "",
+      "args": {},
+      "expected": {
+        "capability": "tool:",
+        "risk": "execute",
+        "tierCapability": "tier:execute"
       }
     }
   ]

@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .binding import CANNOT_BIND
 from .client import AgentClient, AuthError, LumoAuthError
 from .config import ConfigError, GuardConfig, GuardHome, mode_of
 from .hermes_host import (
@@ -168,17 +169,34 @@ def check_approvals(inp: DoctorInput, cfg: GuardConfig | None) -> Check:
         return Check("guard.approvals", "info", "Skipped: not set up.")
     if cfg.approvals == "off":
         return Check("guard.approvals", "info", "approvals is off: calls that need a person are blocked.")
-    if cfg.approvals == "lumoauth" and not cfg.can_act_on_behalf:
-        return Check("guard.approvals", "critical", "approvals is lumoauth, but the agent may not act on behalf of "
-                     "its owner, so every call that needs approval is blocked.",
-                     f"Allow delegation for the agent in LumoAuth ({cfg.agent_url}) or set approvals to auto.")
     bypass = _hermes_bypass(inp)
     if cfg.lumoauth_approvals_possible():
-        finding = "Approvals go to the owner's LumoAuth app."
+        # What the running plugin found (status.json): doctor sends no request of its own for this.
+        runtime = inp.home.read_status() or {}
+        since = runtime.get("cannotBindApprovals")
+        if isinstance(since, str) and since:
+            only = cfg.approvals == "lumoauth" or bool(bypass)
+            return Check("guard.approvals", "critical" if only else "warn",
+                         f"{CANNOT_BIND} The running plugin found this at {since[:40]}."
+                         + (f" Hermes's prompt cannot be used: {bypass}." if bypass and cfg.approvals == "auto"
+                            else ""),
+                         "Set `approvals` to `host` in the Guard's config.json to use Hermes's own prompt."
+                         if cfg.approvals == "lumoauth" else "")
+        finding = ("Approvals through LumoAuth: in the owner's approvals inbox, in the LumoAuth app when it is "
+                   "installed, and in Slack or Discord when an approval channel is set up.")
         if cfg.approvals == "auto":
-            finding += " If the app cannot be reached, Hermes asks in the chat or terminal."
+            finding += " Hermes's own prompt when LumoAuth reaches no app and no channel."
         if bypass and cfg.approvals == "auto":
             finding += f" That fallback is blocked: {bypass}."
+        # The last request that LumoAuth did not take, or that notified nobody.
+        problem = runtime.get("approvalProblem")
+        if isinstance(problem, dict) and isinstance(problem.get("text"), str) and problem["text"]:
+            text = problem["text"][:400]
+            said = f" Last problem ({str(problem.get('at') or '')[:40]}): {text[0].upper()}{text[1:]}"
+            if problem.get("code") == "inbox_only":
+                return Check("guard.approvals", "ok", finding + said)
+            return Check("guard.approvals", "warn", finding + said,
+                         f"The agent's page in LumoAuth: {cfg.agent_url}")
         return Check("guard.approvals", "ok", finding)
     if bypass:
         return Check("guard.approvals", "critical", f"Approvals use Hermes's prompt, and {bypass}: the Guard blocks "
@@ -188,13 +206,13 @@ def check_approvals(inp: DoctorInput, cfg: GuardConfig | None) -> Check:
 
 def check_hook_timeout(inp: DoctorInput, cfg: GuardConfig | None, check_id: str) -> Check:
     if cfg is None or not cfg.lumoauth_approvals_possible():
-        return Check(check_id, "ok", "No LumoAuth app approvals, so the default hook timeout is enough.")
+        return Check(check_id, "ok", "No approvals through LumoAuth, so the default hook timeout is enough.")
     timeout = inp.hook_timeout
     if timeout <= 0:
         return Check(check_id, "ok", "plugins.hook_callback_timeout is 0 (no limit).")
     if timeout < REQUIRED_HOOK_TIMEOUT:
-        return Check(check_id, "warn", f"Hermes waits at most {timeout:g} s for a hook, so an approval in the "
-                     f"LumoAuth app has only {max(timeout - 5, 0):g} s.",
+        return Check(check_id, "warn", f"Hermes waits at most {timeout:g} s for a hook, so an approval through "
+                     f"LumoAuth has only {max(timeout - 5, 0):g} s.",
                      f"Run `hermes config set plugins.hook_callback_timeout {SUGGESTED_HOOK_TIMEOUT}`.")
     return Check(check_id, "ok", f"plugins.hook_callback_timeout is {timeout:g} s.")
 

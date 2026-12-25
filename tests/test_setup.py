@@ -80,7 +80,8 @@ def test_setup_enrolls_configures_hermes_and_self_tests(mock, env):
     assert cfg["canActOnBehalfOfUsers"] is True and cfg["preset"] == "assistant"
     # The enrollment request.
     [body] = mock.state.enrollments
-    assert body["host"] == "hermes" and body["name"] == "Hermes test" and body["delegation"] is True
+    # Set-up asks for no right to act on behalf of users: approvals by the owner do not need it.
+    assert body["host"] == "hermes" and body["name"] == "Hermes test" and body["delegation"] is False
     assert set(body["jwks"]["keys"][0]) == {"kty", "crv", "x", "y", "kid", "use", "alg"}
     scopes = {c["scope"]: c["checked"] for c in body["capabilities"]}
     assert scopes["files:read"] is True and scopes["shell:exec"] is False and scopes["messages:send"] is False
@@ -116,7 +117,7 @@ def test_setup_asks_about_reporting_and_the_default_is_no(mock, env):
     assert code == 0, output
     assert output.count("Send a receipt for each decision to LumoAuth? [y/N]: ") == 2
     assert "Send the number of tokens to LumoAuth once a minute? [y/N]: " in output
-    assert "The arguments stay on this machine." in output
+    assert "A receipt never holds the arguments." in output
     cfg = read_json(home.config_path)
     assert cfg["receipts"] is True and cfg["reportUsage"] is False
     assert [r["tool"] for r in mock.state.receipts] == ["lumoauth.selftest"]
@@ -129,6 +130,29 @@ def test_setup_without_delegation_leaves_hook_timeout(mock, env):
     assert code == 0, output
     assert mock.state.enrollments[0]["delegation"] is False
     assert "hook_callback_timeout" not in (hermes / "config.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("approvals", ["auto", "lumoauth"])
+def test_setup_needs_no_switch_for_lumoauth_approvals(mock, env, approvals):
+    home, hermes = env
+    mock.state.enroll_result["can_act_on_behalf_of_users"] = False
+    code, output = _run(mock, env, approvals=approvals)
+    assert code == 0, output
+    assert read_json(home.config_path)["canActOnBehalfOfUsers"] is False, "stored as before, and not read"
+    # The call may wait for an answer in LumoAuth, so Hermes waits longer for the hook.
+    assert "hook_callback_timeout: 180" in (hermes / "config.yaml").read_text(encoding="utf-8")
+    assert ("Approvals through LumoAuth go to the owner's approvals inbox, and to the LumoAuth app when the owner "
+            "has it. Slack and Discord approval channels are part of the Agent Governance add-on.") in output
+    assert "may not act on behalf" not in output and "allow delegation" not in output
+    assert "guard.approvals" not in output and "hook-timeout" not in output, "doctor has nothing to say about it"
+
+
+def test_setup_names_where_a_lumoauth_approval_goes_in_its_question(mock, env):
+    code, output = _run(mock, env, answers=["", "", "", ""])
+    assert code == 0, output
+    assert ("LumoAuth first (the owner's approvals inbox, the LumoAuth app, Slack or Discord), and Hermes's own "
+            "prompt when LumoAuth reaches no app and no channel (default)") in output
+    assert "Only LumoAuth: the owner's approvals inbox, the LumoAuth app, Slack or Discord" in output
 
 
 @pytest.mark.parametrize("step,message", [("denied", "refused"), ("expired", "expired")])

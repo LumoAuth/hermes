@@ -2,6 +2,74 @@
 
 ## Unreleased
 
+- **Changed:** LumoAuth approvals now work on every LumoAuth plan, and the agent needs no switch for them. The
+  approval request no longer names a user (`on_behalf_of`), so LumoAuth asks the agent's own owner. Before, the
+  Guard used a LumoAuth approval only when the agent had the **Can act on behalf of users** switch. With
+  `approvals: lumoauth` the Guard now always asks through LumoAuth. With `approvals: auto` it asks through
+  LumoAuth first.
+- **Changed:** where an approval request goes. Every request is in the owner's approvals inbox in LumoAuth.
+  LumoAuth also sends it to the owner's LumoAuth app when they have it, and to your Slack and Discord approval
+  channels. The channels are part of the Agent Governance add-on. Messages, `hermes lumoauth status` and
+  `/lumoauth` name the inbox, and status and the log show the address of the page where the owner answers.
+- **Changed:** with `approvals: auto`, the call does not stay on hold for a request that reached only the
+  inbox. LumoAuth sends no notification for such a request, so the Guard asks in Hermes's own prompt for that
+  call. For the next hour the Guard asks in Hermes, without a new request to LumoAuth. After that hour it sends
+  a request to LumoAuth again. The request that reached only the inbox runs nothing, also when the owner answers
+  it later. With `approvals: lumoauth`, the call stays on hold until the owner answers in the inbox. So an
+  install with `auto` and no LumoAuth app keeps Hermes's prompt, as before.
+- **Changed:** with `approvals: auto`, an owner who has the LumoAuth app or an approval channel is now asked
+  there, also when the agent's switch is off. The call then stays on hold until the owner answers, so Hermes
+  must wait longer than its default of 30 seconds for the plugin. `hermes lumoauth doctor` shows a warning for
+  a short `plugins.hook_callback_timeout`, and `hermes config set plugins.hook_callback_timeout 180` sets it.
+  Set `approvals` to `host` to keep only Hermes's own prompt.
+- **Changed:** with `approvals: auto`, the Guard now sends an approval request to LumoAuth also for an agent
+  without the switch. Before, such an install sent none. The request carries the tool, the reason, the
+  capability, the risk and up to five argument lines, with secret values hidden. `approvalDetails: none` leaves
+  the argument lines out, and `approvals: host` sends no approval request.
+- **Changed:** on a plan with a monthly number of approval requests, each request counts from the moment the
+  Guard creates it. When the number is used, LumoAuth takes no further request in that month, and approvals in
+  Hermes still work. A paid plan has no monthly limit.
+- **Changed:** when LumoAuth does not take an approval request, the message, the log, `hermes lumoauth status`,
+  `/lumoauth` and `hermes lumoauth doctor` now say what to do. There are five cases. The agent has no owner in
+  LumoAuth. The owner's account cannot answer. Your organization used this month's approval requests. Too many
+  requests of the agent are still open. A limit rule of your organization does not allow the action. With
+  `approvals: lumoauth` the call is blocked, and with `approvals: auto` the Guard asks in Hermes's own prompt.
+- **Changed:** `hermes lumoauth setup` no longer asks for the right to act on behalf of users. The approval
+  page of a new agent therefore shows no such request. An agent that is already set up keeps its switch as it is.
+- **Changed:** `hermes lumoauth doctor`, `hermes lumoauth status` and setup no longer say that LumoAuth
+  approvals need delegation. Doctor now says where approvals go: the owner's approvals inbox, the LumoAuth app
+  when it is installed, and Slack or Discord when an approval channel is set up.
+- **Security:** a LumoAuth approval now holds for one exact call. The approval request carries a SHA-256 digest
+  of the tool's name and its arguments (`authorization_details.call_sha256`). After the owner approves, the
+  Guard uses the approval in LumoAuth for that digest, once, and the call runs only after LumoAuth confirms this
+  use. Before, the call ran as soon as the request had the status `approved`. An approval is never kept for a
+  later call: the same call asks again.
+- **Security:** the Guard takes a private copy of the arguments before anybody is asked. The decision, the
+  approval text and the digest come from this copy. A call whose arguments changed after the owner was asked
+  does not run. The message says "The call is not the call that was approved".
+- **Changed:** what you see when LumoAuth does not confirm the use of an approval. The call does not run. The
+  message to the agent and the log name LumoAuth's reason, for example `grant_used` (the approval was used
+  before), `call_mismatch` (the approval is for another call) or `grant_not_active` (the approval was not used
+  within 600 seconds). A failed connection during this step stops the call too. No setting turns this step off.
+- **Changed:** what you see when your LumoAuth cannot bind an approval to one call. The Guard then blocks the
+  call that the owner approved. It says "This LumoAuth deployment cannot bind an approval to one call" once in
+  its log, and in `hermes lumoauth status`, `/lumoauth` and `hermes lumoauth doctor`. With `approvals: lumoauth`,
+  further calls that need approval are blocked, and nobody is asked. With `approvals: auto`, the Guard asks in
+  Hermes's own prompt. Hermes's own prompt always works with `approvals: host`. Five minutes later, at the
+  next call that needs approval, the Guard checks LumoAuth again. That check uses no approval and asks no person.
+- **Changed:** a call that a LumoAuth approval cannot name is blocked, and nobody is asked. This applies to
+  arguments that are not plain JSON values, such as a number that is not finite or a key that is not a string.
+  It also applies to a capability with more than 128 characters before or after its last colon. Hermes's own
+  prompt still asks for such calls, as before.
+- **Changed:** when LumoAuth does not take an approval request, the message now names LumoAuth's reason, for
+  example `too_many_pending_approvals`. The call is refused or goes to Hermes's own prompt, as before.
+- **Changed:** the copy of the LumoAuth Guard contract in the package is the current one. It adds the six risk
+  tiers and their meanings as one list (SPEC §4.2) and the rules for agents built on a framework (SPEC §11,
+  `catalog/sdk.json`). The plugin's own decisions do not change.
+- **Fixed:** setup's question about receipts said "The arguments stay on this machine." That is true for
+  receipts. An approval request through LumoAuth carries the argument lines unless `approvalDetails` is `none`,
+  and the question now says so.
+
 ## 0.1.4 — 2026-12-17
 
 - **Security:** approval text hides more secrets: members named like passwords, tokens, keys or cookies inside

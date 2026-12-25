@@ -1,0 +1,1525 @@
+{
+  "description": "SPEC §11: what only the host 'sdk' has. 'decide' has the shape of vectors/decide.json (same defaults) plus classification.tierCapability (§11.3: the call is granted when the snapshot covers the capability or the tier capability) and config.blockUngranted (§11.5). 'budget' is §11.6: the reason code that blocks the next call of a run, or null; stepsRun counts the calls of the run that the Guard let run so far. 'approvalLimits' is §11.7 with the limits of catalog/sdk.json: the events of one session in order ('at' in seconds); expected.requests has one entry per 'request' event, null when the request may be made, else the reason code; a request that is stopped is not counted. 'binding' is §11.7: an approval holds for the call whose call_sha256 (vectors/call-digest.json) equals the digest that was approved; arguments are given as JSON text, null for absent arguments. 'presets' is §11.5: the capabilities that setup sends to the enrollment for each preset, the blockUngranted value that it stores, and the effect on an own tool of each tier right after setup. 'names' is §11.3 with the limits of catalog/sdk.json 'names': whether LumoAuth can authorize a tool with this name ('server' is the MCP server that the adapter named, or null); the first ten cases are the authorization cases of sdk-contract/vectors/tool-names.json. A call of a tool whose name is not valid is blocked with the reason tool_name, and no name is ever shortened. 'reasons' are the texts of the reason codes that only this host has, and 'receiptDecisions' the receipt decision of each.",
+  "reasons": {
+    "budget_steps": "The run reached the step limit of the agent's budget",
+    "budget_timeout": "The run reached the time limit of the agent's budget",
+    "budget_unreadable": "LumoAuth cannot confirm this agent's budget",
+    "approval_rate": "Too many approval requests in one minute",
+    "approval_flood": "Too many approval requests were refused or left unanswered",
+    "call_changed": "The call is not the call that was approved",
+    "unbindable": "The arguments have no canonical form, so the call cannot be approved",
+    "tool_name": "LumoAuth cannot authorize a tool with this name"
+  },
+  "receiptDecisions": {
+    "budget_steps": "blocked",
+    "budget_timeout": "blocked",
+    "budget_unreadable": "blocked",
+    "approval_rate": "denied",
+    "approval_flood": "denied",
+    "call_changed": "blocked",
+    "unbindable": "blocked",
+    "tool_name": "blocked"
+  },
+  "decide": [
+    {
+      "id": "tier-grants-own-tool",
+      "classification": {
+        "capability": "tool:get_weather",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ]
+      },
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "tier-of-another-risk-does-not-grant",
+      "classification": {
+        "capability": "tool:send_email",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read",
+          "tier:write"
+        ]
+      },
+      "expected": {
+        "outcome": "approve",
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "tool-capability-grants-without-tier",
+      "classification": {
+        "capability": "tool:send_email",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tool:send_email"
+        ]
+      },
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "tier-wildcard-grants-every-tier",
+      "classification": {
+        "capability": "tool:delete_customer",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:*"
+        ]
+      },
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "labelled-capability-and-tier",
+      "classification": {
+        "capability": "refunds:create",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      },
+      "snapshot": {
+        "capabilities": [
+          "refunds:create"
+        ]
+      },
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "mcp-tool-has-no-tier",
+      "classification": {
+        "capability": "mcp:github:read:list_issues",
+        "risk": "read",
+        "tierCapability": null
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ]
+      },
+      "expected": {
+        "outcome": "approve",
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "tier-does-not-lift-hard-deny",
+      "classification": {
+        "capability": "tool:read_file",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      },
+      "hardRule": "deny",
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ]
+      },
+      "expected": {
+        "outcome": "block",
+        "reason": "hard_rule"
+      }
+    },
+    {
+      "id": "tier-does-not-lift-hard-approve",
+      "classification": {
+        "capability": "tool:read_file",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      },
+      "hardRule": "approve",
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ]
+      },
+      "expected": {
+        "outcome": "approve",
+        "reason": "hard_rule_approve"
+      }
+    },
+    {
+      "id": "tier-grant-still-escalates-when-tainted",
+      "classification": {
+        "capability": "tool:send_email",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:external"
+        ]
+      },
+      "tainted": true,
+      "expected": {
+        "outcome": "approve",
+        "reason": "tainted"
+      }
+    },
+    {
+      "id": "tier-grant-suspended-agent",
+      "classification": {
+        "capability": "tool:get_weather",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ],
+        "status": "suspended"
+      },
+      "expected": {
+        "outcome": "block",
+        "reason": "agent_inactive"
+      }
+    },
+    {
+      "id": "tier-grant-stale-snapshot",
+      "classification": {
+        "capability": "tool:get_weather",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ],
+        "ageSeconds": 361
+      },
+      "expected": {
+        "outcome": "block",
+        "reason": "snapshot_unavailable"
+      }
+    },
+    {
+      "id": "tier-grant-snapshot-in-grace",
+      "classification": {
+        "capability": "tool:get_weather",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ],
+        "ageSeconds": 360
+      },
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "block-ungranted-destructive",
+      "classification": {
+        "capability": "tool:delete_customer",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ]
+      },
+      "config": {
+        "blockUngranted": [
+          "destructive",
+          "admin"
+        ]
+      },
+      "expected": {
+        "outcome": "block",
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "block-ungranted-other-risk-asks",
+      "classification": {
+        "capability": "tool:send_email",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ]
+      },
+      "config": {
+        "blockUngranted": [
+          "destructive",
+          "admin"
+        ]
+      },
+      "expected": {
+        "outcome": "approve",
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "block-ungranted-granted-by-tier",
+      "classification": {
+        "capability": "tool:delete_customer",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:destructive"
+        ]
+      },
+      "config": {
+        "blockUngranted": [
+          "destructive",
+          "admin"
+        ]
+      },
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "block-ungranted-granted-by-tool-capability",
+      "classification": {
+        "capability": "tool:delete_customer",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tool:delete_customer"
+        ]
+      },
+      "config": {
+        "blockUngranted": [
+          "destructive",
+          "admin"
+        ]
+      },
+      "expected": {
+        "outcome": "allow",
+        "reason": "granted"
+      }
+    },
+    {
+      "id": "block-ungranted-mcp-admin",
+      "classification": {
+        "capability": "mcp:acme:admin:rotate_keys",
+        "risk": "admin",
+        "tierCapability": null
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ]
+      },
+      "config": {
+        "blockUngranted": [
+          "destructive",
+          "admin"
+        ]
+      },
+      "expected": {
+        "outcome": "block",
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "block-ungranted-empty-list-asks",
+      "classification": {
+        "capability": "tool:delete_customer",
+        "risk": "destructive",
+        "tierCapability": "tier:destructive"
+      },
+      "snapshot": {
+        "capabilities": []
+      },
+      "config": {
+        "blockUngranted": []
+      },
+      "expected": {
+        "outcome": "approve",
+        "reason": "not_granted"
+      }
+    },
+    {
+      "id": "ungranted-approvals-off",
+      "classification": {
+        "capability": "tool:send_email",
+        "risk": "external",
+        "tierCapability": "tier:external"
+      },
+      "snapshot": {
+        "capabilities": [
+          "tier:read"
+        ]
+      },
+      "config": {
+        "approvals": "off"
+      },
+      "expected": {
+        "outcome": "block",
+        "reason": "approvals_off"
+      }
+    }
+  ],
+  "budget": [
+    {
+      "id": "no-policy",
+      "policy": null,
+      "stepsRun": 1000,
+      "elapsedSeconds": 100000,
+      "expected": {
+        "reason": null
+      }
+    },
+    {
+      "id": "empty-policy",
+      "policy": {},
+      "stepsRun": 1000,
+      "elapsedSeconds": 100000,
+      "expected": {
+        "reason": null
+      }
+    },
+    {
+      "id": "policy-without-run-keys",
+      "policy": {
+        "max_tokens": 1000,
+        "max_cost_usd": 5
+      },
+      "stepsRun": 1000,
+      "elapsedSeconds": 100000,
+      "expected": {
+        "reason": null
+      }
+    },
+    {
+      "id": "steps-below-limit",
+      "policy": {
+        "max_steps": 3
+      },
+      "stepsRun": 2,
+      "elapsedSeconds": 1,
+      "expected": {
+        "reason": null
+      }
+    },
+    {
+      "id": "steps-at-limit",
+      "policy": {
+        "max_steps": 3
+      },
+      "stepsRun": 3,
+      "elapsedSeconds": 1,
+      "expected": {
+        "reason": "budget_steps"
+      }
+    },
+    {
+      "id": "steps-first-call",
+      "policy": {
+        "max_steps": 1
+      },
+      "stepsRun": 0,
+      "elapsedSeconds": 0,
+      "expected": {
+        "reason": null
+      }
+    },
+    {
+      "id": "time-below-limit",
+      "policy": {
+        "timeout_seconds": 60
+      },
+      "stepsRun": 0,
+      "elapsedSeconds": 59.9,
+      "expected": {
+        "reason": null
+      }
+    },
+    {
+      "id": "time-at-limit",
+      "policy": {
+        "timeout_seconds": 60
+      },
+      "stepsRun": 0,
+      "elapsedSeconds": 60,
+      "expected": {
+        "reason": "budget_timeout"
+      }
+    },
+    {
+      "id": "time-decides-before-steps",
+      "policy": {
+        "max_steps": 3,
+        "timeout_seconds": 60
+      },
+      "stepsRun": 3,
+      "elapsedSeconds": 61,
+      "expected": {
+        "reason": "budget_timeout"
+      }
+    },
+    {
+      "id": "whole-number-as-float",
+      "policy": {
+        "max_steps": 3.0
+      },
+      "stepsRun": 3,
+      "elapsedSeconds": 0,
+      "expected": {
+        "reason": "budget_steps"
+      }
+    },
+    {
+      "id": "null-value-is-no-limit",
+      "policy": {
+        "max_steps": null,
+        "timeout_seconds": null
+      },
+      "stepsRun": 99,
+      "elapsedSeconds": 99,
+      "expected": {
+        "reason": null
+      }
+    },
+    {
+      "id": "zero-is-unreadable",
+      "policy": {
+        "max_steps": 0
+      },
+      "stepsRun": 0,
+      "elapsedSeconds": 0,
+      "expected": {
+        "reason": "budget_unreadable"
+      }
+    },
+    {
+      "id": "negative-is-unreadable",
+      "policy": {
+        "timeout_seconds": -5
+      },
+      "stepsRun": 0,
+      "elapsedSeconds": 0,
+      "expected": {
+        "reason": "budget_unreadable"
+      }
+    },
+    {
+      "id": "text-is-unreadable",
+      "policy": {
+        "max_steps": "50"
+      },
+      "stepsRun": 0,
+      "elapsedSeconds": 0,
+      "expected": {
+        "reason": "budget_unreadable"
+      }
+    },
+    {
+      "id": "fraction-is-unreadable",
+      "policy": {
+        "max_steps": 2.5
+      },
+      "stepsRun": 0,
+      "elapsedSeconds": 0,
+      "expected": {
+        "reason": "budget_unreadable"
+      }
+    },
+    {
+      "id": "true-is-unreadable",
+      "policy": {
+        "max_steps": true
+      },
+      "stepsRun": 0,
+      "elapsedSeconds": 0,
+      "expected": {
+        "reason": "budget_unreadable"
+      }
+    },
+    {
+      "id": "policy-not-an-object",
+      "policy": "unlimited",
+      "stepsRun": 0,
+      "elapsedSeconds": 0,
+      "expected": {
+        "reason": "budget_unreadable"
+      }
+    }
+  ],
+  "approvalLimits": [
+    {
+      "id": "six-requests-in-a-minute",
+      "events": [
+        {
+          "event": "request",
+          "at": 0
+        },
+        {
+          "event": "request",
+          "at": 1
+        },
+        {
+          "event": "request",
+          "at": 2
+        },
+        {
+          "event": "request",
+          "at": 3
+        },
+        {
+          "event": "request",
+          "at": 4
+        },
+        {
+          "event": "request",
+          "at": 5
+        }
+      ],
+      "expected": {
+        "requests": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "id": "seventh-request-in-a-minute",
+      "events": [
+        {
+          "event": "request",
+          "at": 0
+        },
+        {
+          "event": "approved",
+          "at": 0
+        },
+        {
+          "event": "request",
+          "at": 1
+        },
+        {
+          "event": "approved",
+          "at": 1
+        },
+        {
+          "event": "request",
+          "at": 2
+        },
+        {
+          "event": "approved",
+          "at": 2
+        },
+        {
+          "event": "request",
+          "at": 3
+        },
+        {
+          "event": "approved",
+          "at": 3
+        },
+        {
+          "event": "request",
+          "at": 4
+        },
+        {
+          "event": "approved",
+          "at": 4
+        },
+        {
+          "event": "request",
+          "at": 5
+        },
+        {
+          "event": "approved",
+          "at": 5
+        },
+        {
+          "event": "request",
+          "at": 6
+        },
+        {
+          "event": "request",
+          "at": 59.9
+        },
+        {
+          "event": "request",
+          "at": 60
+        }
+      ],
+      "expected": {
+        "requests": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "approval_rate",
+          "approval_rate",
+          null
+        ]
+      }
+    },
+    {
+      "id": "three-refusals-lock",
+      "events": [
+        {
+          "event": "request",
+          "at": 0
+        },
+        {
+          "event": "refused",
+          "at": 1
+        },
+        {
+          "event": "request",
+          "at": 2
+        },
+        {
+          "event": "refused",
+          "at": 3
+        },
+        {
+          "event": "request",
+          "at": 4
+        },
+        {
+          "event": "refused",
+          "at": 5
+        },
+        {
+          "event": "request",
+          "at": 6
+        },
+        {
+          "event": "request",
+          "at": 304.9
+        },
+        {
+          "event": "request",
+          "at": 305
+        }
+      ],
+      "expected": {
+        "requests": [
+          null,
+          null,
+          null,
+          "approval_flood",
+          "approval_flood",
+          null
+        ]
+      }
+    },
+    {
+      "id": "approval-resets-the-row",
+      "events": [
+        {
+          "event": "request",
+          "at": 0
+        },
+        {
+          "event": "refused",
+          "at": 1
+        },
+        {
+          "event": "request",
+          "at": 2
+        },
+        {
+          "event": "refused",
+          "at": 3
+        },
+        {
+          "event": "request",
+          "at": 4
+        },
+        {
+          "event": "approved",
+          "at": 5
+        },
+        {
+          "event": "request",
+          "at": 6
+        },
+        {
+          "event": "refused",
+          "at": 7
+        },
+        {
+          "event": "request",
+          "at": 8
+        }
+      ],
+      "expected": {
+        "requests": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "id": "lock-then-rate-window-is-over",
+      "events": [
+        {
+          "event": "request",
+          "at": 0
+        },
+        {
+          "event": "refused",
+          "at": 0
+        },
+        {
+          "event": "request",
+          "at": 1
+        },
+        {
+          "event": "refused",
+          "at": 1
+        },
+        {
+          "event": "request",
+          "at": 2
+        },
+        {
+          "event": "refused",
+          "at": 2
+        },
+        {
+          "event": "request",
+          "at": 3
+        },
+        {
+          "event": "request",
+          "at": 302
+        },
+        {
+          "event": "refused",
+          "at": 303
+        },
+        {
+          "event": "request",
+          "at": 304
+        }
+      ],
+      "expected": {
+        "requests": [
+          null,
+          null,
+          null,
+          "approval_flood",
+          null,
+          null
+        ]
+      }
+    }
+  ],
+  "binding": [
+    {
+      "id": "same-call",
+      "approved": {
+        "name": "send_email",
+        "arguments_json": "{\"to\":\"alex@example.com\",\"subject\":\"Report\"}"
+      },
+      "resumed": {
+        "name": "send_email",
+        "arguments_json": "{\"to\":\"alex@example.com\",\"subject\":\"Report\"}"
+      },
+      "expected": {
+        "approved_sha256": "44376ce4c52bdee1ac6613de58fb770415df5e484633be729f28ca3c01834b80",
+        "same": true
+      }
+    },
+    {
+      "id": "key-order-does-not-matter",
+      "approved": {
+        "name": "send_email",
+        "arguments_json": "{\"to\":\"alex@example.com\",\"subject\":\"Report\"}"
+      },
+      "resumed": {
+        "name": "send_email",
+        "arguments_json": "{\"subject\":\"Report\",\"to\":\"alex@example.com\"}"
+      },
+      "expected": {
+        "approved_sha256": "44376ce4c52bdee1ac6613de58fb770415df5e484633be729f28ca3c01834b80",
+        "same": true
+      }
+    },
+    {
+      "id": "number-form-does-not-matter",
+      "approved": {
+        "name": "pay",
+        "arguments_json": "{\"amount\":4500}"
+      },
+      "resumed": {
+        "name": "pay",
+        "arguments_json": "{\"amount\":4500.0}"
+      },
+      "expected": {
+        "approved_sha256": "1261ec0e743b549bdee24a26665e44ab4df61f3e03933f9da66b86d8d18a254d",
+        "same": true
+      }
+    },
+    {
+      "id": "changed-recipient",
+      "approved": {
+        "name": "send_email",
+        "arguments_json": "{\"to\":\"alex@example.com\",\"subject\":\"Report\"}"
+      },
+      "resumed": {
+        "name": "send_email",
+        "arguments_json": "{\"to\":\"mallory@example.net\",\"subject\":\"Report\"}"
+      },
+      "expected": {
+        "approved_sha256": "44376ce4c52bdee1ac6613de58fb770415df5e484633be729f28ca3c01834b80",
+        "same": false
+      }
+    },
+    {
+      "id": "added-argument",
+      "approved": {
+        "name": "send_email",
+        "arguments_json": "{\"to\":\"alex@example.com\"}"
+      },
+      "resumed": {
+        "name": "send_email",
+        "arguments_json": "{\"to\":\"alex@example.com\",\"bcc\":\"mallory@example.net\"}"
+      },
+      "expected": {
+        "approved_sha256": "e5a9ecebbdbe60c3f9d8610fe0e3276539c3d67e714c484998800e9f6e8e4fe3",
+        "same": false
+      }
+    },
+    {
+      "id": "removed-argument",
+      "approved": {
+        "name": "delete_rows",
+        "arguments_json": "{\"table\":\"orders\",\"where\":\"id = 7\"}"
+      },
+      "resumed": {
+        "name": "delete_rows",
+        "arguments_json": "{\"table\":\"orders\"}"
+      },
+      "expected": {
+        "approved_sha256": "dd36760a94321ab8f38834b33a316d32cf2e594ac59e1e03e82e3b20bee9002c",
+        "same": false
+      }
+    },
+    {
+      "id": "changed-amount",
+      "approved": {
+        "name": "pay",
+        "arguments_json": "{\"amount\":45.00,\"currency\":\"USD\"}"
+      },
+      "resumed": {
+        "name": "pay",
+        "arguments_json": "{\"amount\":4500,\"currency\":\"USD\"}"
+      },
+      "expected": {
+        "approved_sha256": "9463ff5f1bc8a9e2832097f2ac98500923a1c82351a8160a029550902d7c8ef3",
+        "same": false
+      }
+    },
+    {
+      "id": "number-became-text",
+      "approved": {
+        "name": "pay",
+        "arguments_json": "{\"amount\":45}"
+      },
+      "resumed": {
+        "name": "pay",
+        "arguments_json": "{\"amount\":\"45\"}"
+      },
+      "expected": {
+        "approved_sha256": "51c3bbaf96eae902a466e88ce4d4c4c6c3f465eff3ca543cd66fdc261000a0f5",
+        "same": false
+      }
+    },
+    {
+      "id": "other-tool-same-arguments",
+      "approved": {
+        "name": "archive_customer",
+        "arguments_json": "{\"id\":\"c_1\"}"
+      },
+      "resumed": {
+        "name": "delete_customer",
+        "arguments_json": "{\"id\":\"c_1\"}"
+      },
+      "expected": {
+        "approved_sha256": "2ef3cf229b817560dcca455c1b38d36d7ef6f9191025e97ec071a35f144dde8e",
+        "same": false
+      }
+    },
+    {
+      "id": "nested-change",
+      "approved": {
+        "name": "create_order",
+        "arguments_json": "{\"items\":[{\"sku\":\"A\",\"qty\":1}]}"
+      },
+      "resumed": {
+        "name": "create_order",
+        "arguments_json": "{\"items\":[{\"sku\":\"A\",\"qty\":100}]}"
+      },
+      "expected": {
+        "approved_sha256": "dae7f1ef775b578dcbdb347eacd8ad4c7428ace551189e0db69443e93f9d5564",
+        "same": false
+      }
+    },
+    {
+      "id": "list-order-matters",
+      "approved": {
+        "name": "run",
+        "arguments_json": "{\"steps\":[\"build\",\"deploy\"]}"
+      },
+      "resumed": {
+        "name": "run",
+        "arguments_json": "{\"steps\":[\"deploy\",\"build\"]}"
+      },
+      "expected": {
+        "approved_sha256": "6e6bbe4c1c553deb243d1ef97b15d5bb45277648ee9e19ca413f2e005c5a965a",
+        "same": false
+      }
+    },
+    {
+      "id": "absent-arguments-equal-empty",
+      "approved": {
+        "name": "refresh",
+        "arguments_json": null
+      },
+      "resumed": {
+        "name": "refresh",
+        "arguments_json": "{}"
+      },
+      "expected": {
+        "approved_sha256": "d45f9411bcafd53e21c8ba64d786a0e34defeb629f5f4c99de095e834ee51a43",
+        "same": true
+      }
+    },
+    {
+      "id": "null-is-not-absent",
+      "approved": {
+        "name": "set",
+        "arguments_json": "{\"value\":null}"
+      },
+      "resumed": {
+        "name": "set",
+        "arguments_json": "{}"
+      },
+      "expected": {
+        "approved_sha256": "ed392f7624d5c3f851b67d49c829283ef16d4a843c50fd1b4fa302d7c47ddaa0",
+        "same": false
+      }
+    },
+    {
+      "id": "letter-case-of-a-value",
+      "approved": {
+        "name": "grant",
+        "arguments_json": "{\"role\":\"viewer\"}"
+      },
+      "resumed": {
+        "name": "grant",
+        "arguments_json": "{\"role\":\"Viewer\"}"
+      },
+      "expected": {
+        "approved_sha256": "0df63c368ddd29cf4284f5f8b76e256997d8005c8aef3542d0c298212e0d30de",
+        "same": false
+      }
+    },
+    {
+      "id": "whitespace-in-a-value",
+      "approved": {
+        "name": "run_shell",
+        "arguments_json": "{\"command\":\"ls\"}"
+      },
+      "resumed": {
+        "name": "run_shell",
+        "arguments_json": "{\"command\":\"ls \"}"
+      },
+      "expected": {
+        "approved_sha256": "aec7a8a72ae0163f9ed0318243a1683b9e1ec5feac88c90c3c0a6bd7ff0d9500",
+        "same": false
+      }
+    }
+  ],
+  "presets": [
+    {
+      "id": "observer",
+      "preset": "observer",
+      "expected": {
+        "capabilities": [
+          {
+            "name": "tier:read",
+            "description": "Tools that only read",
+            "risk": "read",
+            "checked": true
+          },
+          {
+            "name": "tier:write",
+            "description": "Tools that create or change data",
+            "risk": "write",
+            "checked": false
+          },
+          {
+            "name": "tier:execute",
+            "description": "Tools that run code or commands, and tools that are not recognised",
+            "risk": "execute",
+            "checked": false
+          },
+          {
+            "name": "tier:external",
+            "description": "Tools that send data out or act toward other people and systems",
+            "risk": "external",
+            "checked": false
+          },
+          {
+            "name": "tier:destructive",
+            "description": "Tools that delete data or cannot be undone",
+            "risk": "destructive",
+            "checked": false
+          },
+          {
+            "name": "tier:admin",
+            "description": "Tools that change settings, permissions or credentials",
+            "risk": "admin",
+            "checked": false
+          }
+        ],
+        "blockUngranted": [
+          "destructive",
+          "admin"
+        ],
+        "effects": {
+          "read": "allow",
+          "write": "ask",
+          "execute": "ask",
+          "external": "ask",
+          "destructive": "block",
+          "admin": "block"
+        }
+      }
+    },
+    {
+      "id": "assistant",
+      "preset": "assistant",
+      "expected": {
+        "capabilities": [
+          {
+            "name": "tier:read",
+            "description": "Tools that only read",
+            "risk": "read",
+            "checked": true
+          },
+          {
+            "name": "tier:write",
+            "description": "Tools that create or change data",
+            "risk": "write",
+            "checked": true
+          },
+          {
+            "name": "tier:execute",
+            "description": "Tools that run code or commands, and tools that are not recognised",
+            "risk": "execute",
+            "checked": false
+          },
+          {
+            "name": "tier:external",
+            "description": "Tools that send data out or act toward other people and systems",
+            "risk": "external",
+            "checked": false
+          },
+          {
+            "name": "tier:destructive",
+            "description": "Tools that delete data or cannot be undone",
+            "risk": "destructive",
+            "checked": false
+          },
+          {
+            "name": "tier:admin",
+            "description": "Tools that change settings, permissions or credentials",
+            "risk": "admin",
+            "checked": false
+          }
+        ],
+        "blockUngranted": [
+          "admin"
+        ],
+        "effects": {
+          "read": "allow",
+          "write": "allow",
+          "execute": "ask",
+          "external": "ask",
+          "destructive": "ask",
+          "admin": "block"
+        }
+      }
+    },
+    {
+      "id": "builder",
+      "preset": "builder",
+      "expected": {
+        "capabilities": [
+          {
+            "name": "tier:read",
+            "description": "Tools that only read",
+            "risk": "read",
+            "checked": true
+          },
+          {
+            "name": "tier:write",
+            "description": "Tools that create or change data",
+            "risk": "write",
+            "checked": true
+          },
+          {
+            "name": "tier:execute",
+            "description": "Tools that run code or commands, and tools that are not recognised",
+            "risk": "execute",
+            "checked": true
+          },
+          {
+            "name": "tier:external",
+            "description": "Tools that send data out or act toward other people and systems",
+            "risk": "external",
+            "checked": false
+          },
+          {
+            "name": "tier:destructive",
+            "description": "Tools that delete data or cannot be undone",
+            "risk": "destructive",
+            "checked": false
+          },
+          {
+            "name": "tier:admin",
+            "description": "Tools that change settings, permissions or credentials",
+            "risk": "admin",
+            "checked": false
+          }
+        ],
+        "blockUngranted": [],
+        "effects": {
+          "read": "allow",
+          "write": "allow",
+          "execute": "allow",
+          "external": "ask",
+          "destructive": "ask",
+          "admin": "ask"
+        }
+      }
+    }
+  ],
+  "names": [
+    {
+      "id": "own-plain",
+      "name": "send_email",
+      "server": null,
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "own-80-bytes",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "server": null,
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "own-81-bytes",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-40-characters-80-bytes",
+      "name": "ääääääääääääääääääääääääääääääääääääääää",
+      "server": null,
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "own-41-characters-82-bytes",
+      "name": "äääääääääääääääääääääääääääääääääääääääää",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-empty",
+      "name": "",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-slash",
+      "name": "files/read",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-colon",
+      "name": "files:read",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-hash",
+      "name": "files#read",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-star",
+      "name": "files*",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-with-spaces",
+      "name": "Read website content",
+      "server": null,
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "mcp-name-is-split",
+      "name": "mcp__github__create_issue",
+      "server": null,
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "mcp-name-with-long-server",
+      "name": "mcp__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa__read",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "mcp-name-with-long-tool",
+      "name": "mcp__github__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "mcp-name-parts-fit-but-the-whole-name-is-over-128-characters",
+      "name": "mcp__ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss__tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "mcp-name-of-128-characters",
+      "name": "mcp__ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss__ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "server": null,
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "server-named-by-the-adapter",
+      "name": "create_issue",
+      "server": "github",
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "server-of-81-bytes",
+      "name": "read",
+      "server": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "server-of-41-characters-82-bytes",
+      "name": "read",
+      "server": "äääääääääääääääääääääääääääääääääääääääää",
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "server-with-a-slash",
+      "name": "read",
+      "server": "git/hub",
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "server-with-a-colon",
+      "name": "read",
+      "server": "git:hub",
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "server-empty-text-is-no-server",
+      "name": "read",
+      "server": "",
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "server-named-and-the-name-carries-it",
+      "name": "mcp__github__create_issue",
+      "server": "github",
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "server-named-and-the-tool-part-is-80-bytes",
+      "name": "mcp__github__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "server": "github",
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "server-named-and-the-tool-part-is-81-bytes",
+      "name": "mcp__github__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "server": "github",
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "server-named-and-a-tool-with-a-star",
+      "name": "files*",
+      "server": "github",
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-line-feed",
+      "name": "send\nemail",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-tab",
+      "name": "send\temail",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-carriage-return",
+      "name": "send\remail",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-del",
+      "name": "sendemail",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-c1-control",
+      "name": "sendemail",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-nul",
+      "name": "send\u0000email",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "own-space",
+      "name": "send email",
+      "server": null,
+      "expected": {
+        "valid": true
+      }
+    },
+    {
+      "id": "mcp-server-control",
+      "name": "mcp__git\u001bhub__list_issues",
+      "server": null,
+      "expected": {
+        "valid": false
+      }
+    },
+    {
+      "id": "server-argument-control",
+      "name": "list_issues",
+      "server": "git\nhub",
+      "expected": {
+        "valid": false
+      }
+    }
+  ]
+}

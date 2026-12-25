@@ -113,12 +113,16 @@ def test_hermes_env_file_is_never_opened(tmp_path, monkeypatch):
 
 
 def test_hook_timeout_needed_for_lumoauth_approvals(tmp_path):
-    inp = _inp(tmp_path, "plugins:\n  hook_callback_timeout: 30\n", setup={"canActOnBehalfOfUsers": True})
+    # `auto` (the default) may wait for an answer in LumoAuth, whatever the agent's switch says.
+    inp = _inp(tmp_path, "plugins:\n  hook_callback_timeout: 30\n", setup={"canActOnBehalfOfUsers": False})
     checks = _checks(inp)
     assert checks["guard.hook-timeout"].level == "warn" and checks["hermes.hook-timeout"].level == "warn"
     assert "hook_callback_timeout 180" in checks["hermes.hook-timeout"].fix
-    inp = _inp(tmp_path, "plugins:\n  hook_callback_timeout: 180\n", setup={"canActOnBehalfOfUsers": True})
+    assert "an approval through LumoAuth has only 25 s" in checks["hermes.hook-timeout"].finding
+    inp = _inp(tmp_path, "plugins:\n  hook_callback_timeout: 180\n")
     assert _checks(inp)["hermes.hook-timeout"].level == "ok"
+    inp = _inp(tmp_path, "plugins:\n  hook_callback_timeout: 30\n", setup={"approvals": "lumoauth"})
+    assert _checks(inp)["hermes.hook-timeout"].level == "warn"
     inp = _inp(tmp_path, "plugins:\n  hook_callback_timeout: 30\n", setup={"approvals": "host"})
     assert _checks(inp)["hermes.hook-timeout"].level == "ok"
 

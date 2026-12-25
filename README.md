@@ -41,7 +41,7 @@ You keep the rules in LumoAuth: the list of capabilities that you grant to the a
 ## Why use it
 
 - **Rules that you control.** You grant the agent capabilities such as `files:write`, `shell:exec` or `mcp:github:read:*`. The Guard reloads them from LumoAuth every minute.
-- **Approvals where you are.** A call that needs approval goes to the LumoAuth app on your phone, to Slack or Discord, or to Hermes's own approval prompt.
+- **Approvals where you are.** A call that needs approval goes to your approvals inbox in LumoAuth, to the LumoAuth app on your phone, to Slack or Discord, or to Hermes's own approval prompt.
 - **Protected, whatever you grant.** The agent can never read the Guard's key, change Hermes's settings, turn plugins off or open your credential stores.
 - **Extra care after untrusted content.** After the agent reads a web page, an e-mail or a chat message, calls that send data out need approval.
 - **No silent approvals.** When Hermes would approve without asking (`--yolo`, or approvals switched off), the Guard blocks the call instead.
@@ -104,6 +104,7 @@ Setup then continues on its own. It saves its settings, runs a self-test and lis
 ```text
 Approved. Agent agt_3f9c1d2e8a7b6054 is set up; settings are in /home/you/.lumoauth/guard/hermes/config.json.
 Receipts: off. Token counts: off. To change them, set `receipts` or `reportUsage` in config.json.
+Approvals through LumoAuth go to the owner's approvals inbox, and to the LumoAuth app when the owner has it. Slack and Discord approval channels are part of the Agent Governance add-on.
 Hermes: plugins.hook_callback_timeout: 180.
 Self-test: token ............ ok
 Self-test: capabilities ..... ok (agent active)
@@ -208,23 +209,53 @@ The `approvals` setting chooses where a person approves:
 
 | Value | Where |
 |---|---|
-| `auto` (default) | A LumoAuth approval when the agent may act for its owner. Otherwise, or when LumoAuth cannot reach anyone, Hermes's own prompt. |
+| `auto` (default) | A LumoAuth approval first. Hermes's own prompt when LumoAuth reaches no app and no approval channel of the owner, or does not take the request. |
 | `lumoauth` | Only a LumoAuth approval. |
 | `host` | Only Hermes's own prompt: the panel in the terminal, or the `/approve` and `/deny` buttons in a chat. |
 | `off` | Nowhere: every call that needs approval is blocked. |
 
-### On your phone, in Slack or in Discord
+### In LumoAuth: the inbox, your phone, Slack or Discord
 
-A LumoAuth approval goes to the owner only.
-LumoAuth sends it to the owner's LumoAuth app on their phone, and to your organization's Slack and Discord approval channels.
+A LumoAuth approval goes to the agent's owner only.
+It works on every LumoAuth plan and needs no switch on the agent.
+Every request is in the owner's approvals inbox in LumoAuth.
+LumoAuth also sends it to the owner's LumoAuth app on their phone when they have it, and to your organization's Slack and Discord approval channels.
 The first answer counts.
 
 A call stays on hold until the person answers.
 `hermes lumoauth status` and `/lumoauth` show where a person can answer, for example "Waiting for approval in Slack".
+`hermes lumoauth status` and the log also show the address of the page where the owner answers.
 
-LumoAuth approvals need the agent's **Can act on behalf of users** switch in LumoAuth.
-This switch and the approval channels are part of the Agent Governance add-on.
-Set up the channels in LumoAuth under **Integrations → Approval channels**.
+LumoAuth sends no notification for a request that is only in the inbox.
+With `lumoauth`, the call stays on hold until the owner answers in the inbox.
+With `auto`, the Guard asks in Hermes's own prompt for that call, and the call does not stay on hold.
+For the next hour the Guard asks in Hermes, without a new request to LumoAuth.
+The request that reached only the inbox runs nothing, also when the owner answers it later.
+
+Some plans include a set number of approval requests for each month, and a paid plan has no monthly limit.
+Each request counts when the Guard creates it, also a request that reached only the inbox.
+When the number is used, LumoAuth takes no further request in that month. Approvals in Hermes still work.
+
+The Slack and Discord approval channels are part of the Agent Governance add-on.
+Set them up in LumoAuth under **Integrations → Approval channels**.
+
+A LumoAuth approval is for one exact call.
+The request carries a SHA-256 digest of the tool's name and its arguments.
+After the owner approves, the Guard uses the approval in LumoAuth for that digest, once.
+The call runs only after LumoAuth confirms this use.
+The same call asks again the next time.
+
+The call does not run in these cases, and the message to the agent names the case:
+
+- The arguments changed after the owner was asked.
+- LumoAuth does not confirm the use, for example because the approval was used before or is for another call.
+- LumoAuth cannot be reached for this step.
+- The arguments are not plain JSON values, for example a number that is not finite. Such a call has no digest, so nobody is asked.
+
+No setting turns this step off.
+If your LumoAuth cannot bind an approval to one call, the Guard blocks every call that needs a LumoAuth approval.
+`hermes lumoauth status` and `hermes lumoauth doctor` then say so.
+Hermes's own prompt still works: with `auto` the Guard uses it for the next calls, and with `lumoauth` you can set `approvals` to `host`.
 
 <details>
 <summary><b>How long a call can stay on hold</b></summary>
@@ -232,7 +263,9 @@ Set up the channels in LumoAuth under **Integrations → Approval channels**.
 <br>
 
 Hermes stops waiting for a plugin after `plugins.hook_callback_timeout` seconds (30 by default).
-Setup sets it to 180 when LumoAuth approvals are possible.
+Setup sets it to 180 when `approvals` is `auto` or `lumoauth`.
+With a shorter time, `hermes lumoauth doctor` shows a warning.
+Hermes then stops a call that is on hold for a LumoAuth approval after that time.
 The Guard stops waiting 5 seconds before Hermes does, and LumoAuth keeps the request open for that long (at least 60 seconds, at most 600).
 
 </details>
@@ -251,7 +284,7 @@ Hermes's prompt offers "once", "session" and "always".
 Every request shows the tool, the reason, the capability, the risk and up to five arguments.
 Secret values are hidden: arguments named like passwords, tokens, keys or cookies, the same names inside nested values, and secrets inside a value, such as a `Bearer` token, a password in a URL or `API_KEY=…` in a command.
 
-A prompt in Hermes stays on your machine. An approval request in the LumoAuth app, Slack or Discord goes through LumoAuth and carries the same text. To keep argument values out of those requests, set `approvalDetails` to `none`. They then show only the tool, the reason, the capability and the risk.
+A prompt in Hermes stays on your machine. An approval request in the approvals inbox, the LumoAuth app, Slack or Discord goes through LumoAuth and carries the same text. To keep argument values out of those requests, set `approvalDetails` to `none`. They then show only the tool, the reason, the capability and the risk.
 
 ## What it sends to LumoAuth
 
@@ -262,7 +295,8 @@ There is no other telemetry.
 |---|---|
 | A token request, signed with the agent's key | When the agent's token runs out. |
 | A request for the agent's capabilities | Every minute. |
-| An approval request: the tool, the reason, the capability, the risk and up to five argument lines | When a call waits for a LumoAuth approval. The person needs these to decide. Secret values are hidden. With `approvalDetails: none`, the argument lines are left out. |
+| An approval request: the tool, the reason, the capability, the risk, up to five argument lines, and a SHA-256 digest of the tool's name and its arguments | When a call asks for a LumoAuth approval, with `approvals: auto` or `lumoauth`. With `auto`, after a request that reached only the inbox, the Guard sends none for one hour. The person needs these to decide. Secret values are hidden. With `approvalDetails: none`, the argument lines are left out. The digest is always sent: it ties the approval to this one call. |
+| A request to use the approval: the approval's token and the same digest | After the owner approved, before the call runs. |
 | A receipt: the tool, the decision, how the call ended and a SHA-256 digest of the arguments, never their values | For each decision, only if you said yes in setup (`receipts`). |
 | The number of model tokens that the agent used | Once a minute, only if you said yes in setup (`reportUsage`). LumoAuth needs it for the token budgets that you set for the agent. |
 | The capability that a call needs | For each call, only with `decisionMode: server`, which you set yourself. LumoAuth's Ask API decides and records the answer. |
@@ -369,7 +403,14 @@ The Guard is strong, but it is not a sandbox. Please read these limits.
 | "LumoAuth cannot confirm this agent's permissions" | Run `hermes lumoauth status`. It shows whether LumoAuth can be reached and whether the agent is active. |
 | "The agent is not active in LumoAuth" | The agent is suspended or deleted. Reactivate it in LumoAuth, or run setup again. |
 | A tool always asks for approval | Its capability is not granted. The message names it; add it to the agent in LumoAuth. |
-| LumoAuth approvals never arrive | Run `hermes lumoauth doctor`. The agent needs permission to act for its owner, and the owner needs the LumoAuth app or an approval channel in Slack or Discord. |
+| LumoAuth approvals never arrive | Every request is in the owner's approvals inbox in LumoAuth. For a notification, the owner needs the LumoAuth app or an approval channel in Slack or Discord. `hermes lumoauth status` shows the last problem. |
+| "this agent has no owner in LumoAuth" | Set an owner on the agent's page in LumoAuth. |
+| "the account of the agent's owner cannot answer in LumoAuth" | The account is deactivated, blocked or deleted. Set another owner on the agent's page. |
+| "your organization used this month's approval requests of its plan" | Approvals in Hermes still work: set `approvals` to `auto` or `host`. The count starts again next month, and a paid plan has no monthly limit. |
+| "too many approval requests of this agent still wait for an answer" | Answer the requests in LumoAuth or wait until they expire, then let the agent try again. |
+| "The call is not the call that was approved" | The arguments changed after the owner was asked. Let the agent make the call again; the owner gets a new request. |
+| "LumoAuth did not release the approval for this call" | The owner approved, but LumoAuth did not confirm the use of the approval. The message names LumoAuth's reason, for example `grant_used`. Let the agent make the call again. |
+| "this LumoAuth deployment cannot bind an approval to one call" | LumoAuth approvals are not possible with this LumoAuth. Set `approvals` to `host` or `auto` in `config.json` to use Hermes's own prompt. |
 | A call stops after about 30 seconds | Hermes stopped waiting for the plugin. Run `hermes config set plugins.hook_callback_timeout 180`. |
 | An MCP capability does not match | Hermes writes a server called `my-server` as `my_server` in tool names, so grant `mcp:my_server:...`. |
 | "approvals are switched off in Hermes" | Hermes would approve without asking. Run `hermes config set approvals.mode manual` and start Hermes without `--yolo`. |

@@ -151,7 +151,7 @@ def test_usage_and_ask(tmp_path, mock):
 def test_approval_create_and_poll(tmp_path, mock):
     client, _ = _client(tmp_path, mock)
     response = client.request_approval({"task_id": "hermes-1", "reason": "x", "impact": "low",
-                                        "on_behalf_of": "u", "meta": {}})
+                                        "meta": {}})
     assert response.status_code == 201
     token = response.json()["approval_token"]
     mock.state.approval_statuses.extend(["pending", "approved"])

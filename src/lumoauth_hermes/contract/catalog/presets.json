@@ -1,21 +1,25 @@
 {
-  "$comment": "Setup presets (SPEC §8.1): which capabilities the enrollment checklist pre-ticks. Every capability of the host's catalog is offered; the ones listed under a preset are ticked. 'mcp' lists the MCP risks ticked for every configured server (capability mcp:<server>:<risk>:*). Capabilities never ticked by any preset (messages:send, automations:manage, devices:control, secrets:read, host:admin, skills:write) are still offered, unticked: a person grants them on purpose.",
+  "$comment": "Setup presets (SPEC §8.1): which capabilities the enrollment checklist pre-ticks. Every capability of the host's catalog is offered; the ones listed under a preset are ticked. 'mcp' lists the MCP risks ticked for every configured server (capability mcp:<server>:<risk>:*). Capabilities never ticked by any preset (messages:send, automations:manage, devices:control, secrets:read, host:admin, skills:write) are still offered, unticked: a person grants them on purpose. 'sdk' is the same preset for the host 'sdk' (SPEC §11.5): 'allow' lists the tiers whose tier capability (tier:<risk>) is ticked at enrollment, 'block' lists the tiers that are blocked while their capability is not granted (blockUngranted), and every other tier asks a person. 'sdkDefault' is the preset that setup offers first on that host.",
   "default": "assistant",
+  "sdkDefault": "observer",
   "presets": {
     "observer": {
       "label": "Observer: reads and researches; asks before changing anything",
       "capabilities": ["files:read", "web:search", "web:fetch", "memory:read", "sessions:read", "agents:read", "user:ask", "tools:read", "media:read", "skills:read", "github:read", "shell:read"],
-      "mcp": ["read"]
+      "mcp": ["read"],
+      "sdk": {"label": "Careful (recommended): tools that read run; tools that change or send data ask a person; tools that delete or administer are blocked until you grant them", "allow": ["read"], "block": ["destructive", "admin"]}
     },
     "assistant": {
       "label": "Personal assistant (recommended): works in its workspace and memory; asks before commands, sending, deleting and paying",
       "capabilities": ["files:read", "files:write", "web:search", "web:fetch", "memory:read", "memory:write", "sessions:read", "sessions:manage", "agents:read", "goals:write", "tasks:write", "user:ask", "tools:read", "ui:write", "media:read", "media:generate", "skills:read", "github:read", "shell:read"],
-      "mcp": ["read", "write"]
+      "mcp": ["read", "write"],
+      "sdk": {"label": "Assistant: tools that read and change data run; commands, sending and deleting ask a person; tools that administer are blocked until you grant them", "allow": ["read", "write"], "block": ["admin"]}
     },
     "builder": {
       "label": "Builder: also runs commands, code and sub-agents and drives a browser; still asks before sending, deleting and paying",
       "capabilities": ["files:read", "files:write", "web:search", "web:fetch", "browser:use", "memory:read", "memory:write", "sessions:read", "sessions:manage", "agents:read", "agents:spawn", "goals:write", "tasks:write", "user:ask", "tools:read", "ui:write", "media:read", "media:generate", "skills:read", "github:read", "shell:read", "shell:exec", "code:execute", "process:manage"],
-      "mcp": ["read", "write"]
+      "mcp": ["read", "write"],
+      "sdk": {"label": "Builder: tools that read, change data and run code run; sending, deleting and administering ask a person", "allow": ["read", "write", "execute"], "block": []}
     }
   }
 }

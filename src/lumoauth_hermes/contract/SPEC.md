@@ -6,6 +6,11 @@ The catalog (`catalog/`) and the test vectors (`vectors/`) are part of it:
 a plugin conforms when it passes every vector. When this file and a vector
 disagree, the vector wins and this file has a bug.
 
+The Guard for agents that a developer builds on a framework (the host
+`sdk`: `lumoauth.guard` in the Python SDK, `@lumoauth/agent/guard` in the
+JavaScript SDK) follows the same contract. §11 states what differs for that
+host. §1 to §10 apply to it unless §11 says otherwise.
+
 Keywords MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 ## 1. Goal and threat model
@@ -203,14 +208,37 @@ most once. Dispatcher tools are listed in the host catalog with
 
 ### 4.2 Risk levels
 
-| Risk | Meaning | Examples |
+Every tool has exactly one of six **risk tiers**. The names and the
+sentences in the column "Meaning" are normative. Every part of LumoAuth
+that sorts an agent's tools by risk uses these six names with these
+meanings, and quotes the sentences word for word: the Guard, the presets
+for the tools of an MCP server, the rules of Lumo Tether and the portal.
+`catalog/capabilities.json` holds the same list under `tiers`, in this
+order.
+
+| Tier | Meaning | Examples in the personal-agent hosts |
 |---|---|---|
-| `read` | Reads local or account data, no side effects. | `read`, `read_file`, `search_files`, `memory_search` |
-| `write` | Changes local data in the workspace or the agent's own memory. | `write`, `edit`, `apply_patch`, `memory` |
-| `execute` | Runs code or commands: can do anything the OS user can. | `exec`, `terminal`, `execute_code`, unknown tools |
-| `external` | Sends data or acts outside the machine on the owner's behalf. | `message`, `sessions_send`, MCP `send_*`, `post_*` |
-| `destructive` | Deletes or irreversibly changes external data. | MCP `delete_*`, `drop_*` |
-| `admin` | Changes the host, other agents, schedules, devices or credentials. | `gateway`, `automations`, `nodes`, `browser_vault` |
+| `read` | Reads data. Changes nothing. | `read`, `read_file`, `search_files`, `memory_search` |
+| `write` | Creates or changes data that the agent works on. | `write`, `edit`, `apply_patch`, `memory` |
+| `execute` | Runs code or commands, or is a tool that LumoAuth does not recognise. | `exec`, `terminal`, `execute_code`, unknown tools |
+| `external` | Sends data out, or acts toward other people or systems: messages, payments, orders, publishing. | `message`, `sessions_send`, MCP `send_*`, `post_*` |
+| `destructive` | Deletes data, or changes it in a way that cannot be undone. | MCP `delete_*`, `drop_*` |
+| `admin` | Changes settings, permissions, credentials, schedules or the agent itself. | `gateway`, `automations`, `nodes`, `browser_vault` |
+
+The tiers are not a ladder with a single order: `external` is not "more"
+than `execute`. A rule names the tiers that it covers.
+
+A rule does one of three things with a call. These three **effects** are
+normative in the same way (`catalog/capabilities.json` `effects`):
+
+| Effect | Meaning |
+|---|---|
+| `allow` | The call runs. |
+| `ask` | The call waits until a person approves this one call. |
+| `block` | The call does not run. |
+
+In §6 and in the vectors, the outcome `approve` is the effect `ask`, and the
+receipt decisions `blocked` and `denied` are the effect `block`.
 
 `ingestsUntrusted: true` marks tools whose **result** carries text from
 outside (web pages, search results, e-mail, other people's messages): after
@@ -429,13 +457,26 @@ into the conversation; `"egress"` in `taint.escalate` does.
 
 Channels, by `approvals`:
 
-- `lumoauth`: a LumoAuth approval request (§7.5) to `ownerUserId`. LumoAuth
-  delivers it to the owner's LumoAuth app and to the organization's Slack and
-  Discord approval channels that have agent approvals switched on; the first
-  answer counts. Needs `canActOnBehalfOfUsers` (a plan feature). If the
-  server answers 202 (`email_fallback_sent`) or 428 (`no_enrolled_device`) or
-  403 (`delegation_not_permitted`), no channel reached a person and the call
-  is `denied` with that reason.
+- `lumoauth`: a LumoAuth approval request (§7.5) that names nobody, so
+  LumoAuth asks the agent's own owner. This form works on every plan and
+  needs neither `canActOnBehalfOfUsers` nor `ownerUserId`; the Guard reads
+  neither value to choose a channel. The request always reaches the owner's
+  approvals inbox. LumoAuth also sends it to the owner's LumoAuth app, when
+  the owner has one, and to the organization's Slack and Discord approval
+  channels that have agent approvals switched on; the first answer counts.
+  When LumoAuth does not take the request, no channel reached a person and
+  the call is `denied` with a sentence for the person who runs the plugin:
+
+  | Answer | Sentence (`<host>` is OpenClaw or Hermes) |
+  |---|---|
+  | `400 on_behalf_of_required` | this agent has no owner in LumoAuth. Set an owner on the agent's page in LumoAuth. |
+  | `409 owner_unavailable` | the account of the agent's owner cannot answer in LumoAuth. It is deactivated, blocked or deleted. Set another owner on the agent's page. |
+  | `403 plan_limit_reached` | your organization used this month's approval requests of its plan. Approvals in `<host>` still work. The count starts again next month, and a paid plan has no monthly limit. |
+  | `429 too_many_pending_approvals` | too many approval requests of this agent still wait for an answer. Answer or wait for them, then try again. |
+  | `429 limit_exceeded` | a limit rule of your organization refuses this action. |
+
+  Each plugin keeps the last such sentence for `status` and `doctor`, and
+  writes it to the log.
 - `host`: the host's own approval UI:
   - OpenClaw: return `requireApproval` (§10.1). The host shows it in the
     Control UI and on chat channels with approval support, and blocks when no
@@ -445,9 +486,16 @@ Channels, by `approvals`:
     the Guard MUST return `block` instead** ("approvals are switched off in
     Hermes"). The same applies when the current context is unattended (cron,
     single query) and Hermes's mode for that context approves.
-- `auto` (default): `lumoauth` when `canActOnBehalfOfUsers` is true, else
-  `host`. When `lumoauth` answers 202/428/403 or cannot be reached, `auto`
-  falls back to `host` for this call.
+- `auto` (default): `lumoauth` first. `auto` asks with `host` for this call
+  when LumoAuth does not take the request, cannot be reached, or cannot
+  bind an approval to a call (§7.5). When the answer's `delivery` holds only
+  `inbox`, LumoAuth notified nobody: `auto` then asks with `host` for this
+  call (code `inbox_only`), and makes no LumoAuth request for one hour in
+  this process, because each request counts against the plan's monthly
+  number. The request that was made is left to expire; nothing redeems it,
+  so an answer to it lets nothing run. With `lumoauth`, an inbox-only
+  request waits like any other, and the Guard writes the `approval_url` of
+  the answer page to the log and to `status`.
 - `off`: no approval; the call is `denied`.
 
 Approval text (both channels) is built **only** from the classification and
@@ -573,7 +621,7 @@ ran:
   → drop the batch and log it (a bug).
 - Sent only when `receipts` is `true` (§3.1); otherwise none.
 
-### 7.5 LumoAuth approval (phone, Slack, Discord)
+### 7.5 LumoAuth approval (inbox, phone, Slack, Discord)
 
 `POST /orgs/{org}/api/v1/agents/me/approvals` with:
 
@@ -581,14 +629,15 @@ ran:
 { "task_id": "<host>-<toolCallId or random>",
   "reason": "<the §6.4 description, cut to 480>",
   "impact": "<§6.4 impact>",
-  "on_behalf_of": "<ownerUserId>",
   "expires_in": 170,
   "meta": { "kind": "tool_call", "host": "openclaw", "tool": "gmail__send_email",
             "server": "gmail", "capability": "mcp:gmail:external:send_email",
             "risk": "external", "why": "After the agent read untrusted content",
             "title": "Allow send_email on gmail?",
             "args": ["to: alex@example.com", "subject: Report"],
-            "arguments_sha256": "<hex>" } }
+            "arguments_sha256": "<hex>" },
+  "authorization_details": { "type": "mcp:gmail:external", "actions": ["send_email"],
+                             "call_sha256": "<hex>" } }
 ```
 
 - `expires_in` (60–600 s, default 120): how long a person may answer. The
@@ -602,6 +651,40 @@ ran:
   sent, so the request and the receipt can be matched. The
   server treats every `meta` value as untrusted text: it cleans and escapes
   it before showing it in the app, Slack or Discord.
+
+The request has no `on_behalf_of`, so it asks the agent's own owner. That
+form needs no `canActOnBehalfOfUsers`, always reaches the owner's approvals
+inbox in the portal (`delivery` then contains `inbox`), and its answer
+carries `approval_url`, the page where the owner answers after signing in.
+Every host uses this form: the plugins and the host `sdk` (§11.7). No Guard
+sends `on_behalf_of`.
+
+**The approval is for one exact call**, on every host. Before the request,
+the Guard makes a private deep copy of the arguments and computes
+`call_sha256` as §11.7 defines it (`vectors/call-digest.json`). A call whose
+arguments have no canonical form is not asked for through LumoAuth
+(`unbindable`). `authorization_details` is
+`{"type": <capability up to its last ":">, "actions": [<its last segment>], "call_sha256": <digest>}`;
+a `type` or an action that LumoAuth would shorten is refused before the
+request. After the status `approved`, and before the tool runs, the Guard
+compares the digest of the call that the host holds with the approved
+digest, then redeems the approval:
+`POST /orgs/{org}/api/v1/agents/me/approvals/{approval_token}/redeem` with
+`{"call_sha256": <digest>}`. The tool runs **only** after `200` with
+`"redeemed": true`. Every other answer, and every failure of the
+connection, blocks the call (`call_changed`, with LumoAuth's code as
+detail). One request is sent; it is never repeated. Where the host lets a
+hook return the arguments (OpenClaw), the Guard returns its private copy, so
+the tool runs with the arguments that were approved.
+
+**A LumoAuth that does not know the redeem request** (an answer `404` or
+`405` whose body has no boolean `redeemed`) cannot bind an approval to a
+call. The plugin MUST NOT run an approved call unbound, and no setting
+allows it. The call is blocked (`redeem_unsupported`), the Guard writes one
+warning per process, and `status` and `doctor` show that approvals through
+LumoAuth cannot be used with this deployment. While that state holds, the
+Guard asks for no LumoAuth approval: `lumoauth` blocks a call that needs
+approval, and `auto` asks with `host`.
 
 → 201 `{approval_token, status: "pending", expires_at, delivery: ["push", "slack", "discord"]}`
 (`delivery` lists where the request went); poll
@@ -661,7 +744,7 @@ Setup MUST NOT need an administrator token on the agent's machine.
     {"scope": "files:read", "risk": "read", "label": "Read files", "checked": true},
     {"scope": "shell:exec", "risk": "execute", "label": "Run shell commands", "checked": false}
   ],
-  "delegation": true,
+  "delegation": false,
   "inventory": {"tools": 41, "mcp_servers": [{"name": "github"}]}
 }
 ```
@@ -672,8 +755,9 @@ Setup MUST NOT need an administrator token on the agent's machine.
 - `capabilities`: 1–200 entries; `scope` a canonical capability
   (`<resource>:<action>`, scope-token syntax, dot form refused); `risk` one of
   §4.2; `label` ≤ 120; `checked` bool.
-- `delegation`: the agent asks to act on behalf of the approving person
-  (needed for LumoAuth push approvals).
+- `delegation`: the agent asks to act on behalf of the approving person.
+  The Guard sends `false`: approvals by the agent's own owner do not need
+  it.
 - `inventory`: display only (≤ 100 servers, names ≤ 64).
 
 → `201`:
@@ -751,7 +835,7 @@ finding and a fix. Required checks:
 |---|---|
 | `guard.setup` | set up, key present, `config.json` and key mode `0600`, Guard home `0700` |
 | `guard.connectivity` | token + snapshot work; agent status |
-| `guard.approvals` | approvals channel usable (host approvals reachable / LumoAuth delegation on) |
+| `guard.approvals` | where approvals are asked (the host's prompt; through LumoAuth: the owner's approvals inbox, the app when it is installed, Slack or Discord when a channel is set up), the last approval request that LumoAuth did not take, and whether this LumoAuth can bind an approval to a call (§7.5) |
 | `guard.hook-timeout` | the host's hook timeout is ≥ 150 s when `approvals` may use `lumoauth` |
 | `secrets.plaintext` | API keys in plaintext files (host `.env`, config) — count only, never print values. Hermes forbids plugins to read its `.env` or secret values in `config.yaml`: there, who may read `<home>/.env` (readable by its group → warn, by others → critical), and never its contents |
 | `fs.permissions` | host config and credential files not readable by group/others |
@@ -819,3 +903,557 @@ finding and a fix. Required checks:
 - Skill: `ctx.register_skill("lumoauth-guard", path)`.
 - Packaging: a directory plugin (`plugin.yaml`, `manifest_version: 2`,
   `api_version: 1`) and a pip entry point `hermes_agent.plugins: lumoauth`.
+
+## 11. Agents built on a framework (host `sdk`)
+
+A developer builds an agent on a framework (LangGraph, the OpenAI Agents
+SDK, the Vercel AI SDK and others) and gives it tools. The Guard for this
+case is a library in the LumoAuth SDKs: `lumoauth.guard` (Python) and
+`@lumoauth/agent/guard` (JavaScript). An **adapter** for the framework wraps
+the agent's tool list in one call, and from then on every call of a wrapped
+tool goes through the decision of §6 before the tool runs.
+
+The host name is `sdk`. It is the value of `meta.host` in approval requests
+(§7.5). An enrollment (§8.2) of this host sends `host: "other"`.
+
+### 11.1 What it is, and its limits
+
+The Guard is a check outside the model on every tool call that the adapter
+can see. It is not a sandbox, and it does not detect injected text. Each SDK
+MUST state these limits where it documents the Guard:
+
+- A tool that was not wrapped is not checked. Code that calls a tool's
+  function directly is not checked. Tools that the model provider or the
+  framework runs elsewhere (hosted tools) are not checked.
+- The Guard runs inside the agent's process, with the agent's operating
+  system user. A tool that runs arbitrary code can do what that user can do;
+  §5.3 scans its command text and is a tripwire, as in §1.
+- The classification of a tool that the developer did not label is read
+  from the tool's name and description (§11.3). A wrong name gives a wrong
+  tier. The label is the developer's statement and always wins.
+
+Trust is as in §1, with the developer in the place of the owner while the
+agent is built: the developer's code, labels and settings are trusted. The
+model's output, every content it reads and the descriptions and annotations
+of MCP servers are not.
+
+Components: the runtime (the decision, §11.5 to §11.9), **setup**, **status**,
+**selftest**, **lock** and **unlock** (§11.10). There is no doctor (§9), no
+reset command and no skill for this host.
+
+### 11.2 Files and settings
+
+The Guard uses the SDKs' store for an enrolled agent, not a Guard home of
+its own: `<LUMOAUTH_HOME>/agents/<deployment host>/<organization>/`, where
+`LUMOAUTH_HOME` defaults to `~/.lumoauth`. One enrollment serves both SDKs.
+
+| File | Content |
+|---|---|
+| `<profile>.json` | The enrollment: public values only (SDK contract `agent-enrollment.json`). |
+| `<profile>.key.pem` | The agent's private key, mode `0600`. |
+| `<profile>.guard.json` | The Guard's settings, mode `0600`. |
+| `<profile>.guard.lock` | Present while the local lock is on (§6.1 step 1). |
+| `<profile>.guard.seals/` | One empty file for each approval answer of a paused run that was used (§11.7). Mode `0700`; the files hold nothing. |
+
+`<profile>` is `LUMOAUTH_AGENT_PROFILE`, else `default`.
+
+`<profile>.guard.json` holds these keys of §3.1 with the same values and
+defaults: `approvals`, `onUngranted`, `taint`, `refreshSeconds`,
+`offlineGraceSeconds`, `receipts`, `reportUsage`, `rememberApprovals`,
+`approvalDetails`, `extraProtectedPaths`. It also holds `version` (1),
+`preset` and two keys that only this host has:
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `blockUngranted` | subset of the tiers (§4.2) | the preset's `block` list (§11.5) | A call whose capability is not granted, and whose tier is listed, is blocked instead of asked. |
+| `approvalTimeoutSeconds` | 60–600 | 120 | How long a person may answer an approval request. |
+
+`decisionMode` is always `local`: the host `sdk` makes no Ask call per tool
+call. `allowPaths` does not exist (there is no host state class, §11.4).
+
+A setting given in code replaces the value of the file. The rule of §3.1
+holds: an unknown key is ignored, and a value that is out of range falls
+back to the default and is reported by `status`. An agent that authenticates
+with a credential from the environment instead of a stored enrollment has no
+settings file: the defaults and the values given in code apply, the
+local lock is not available, and used approval answers are marked in memory
+only.
+
+### 11.3 Classification
+
+There is no catalog of built-in tools. The adapter gives the Guard what it
+knows about a tool: its name, its description, its annotations (the tool
+annotations of MCP: `readOnlyHint`, `destructiveHint`, `openWorldHint`), the
+MCP server that it comes from when there is one, and the developer's
+**label**. A label may set any of `risk`, `capability`, `ingestsUntrusted`,
+`egress`, `publicResult`, `persistsInstructions`, `pathArgs` and
+`commandArgs`. A member that the label sets wins over what is derived below.
+
+**Risk**, first match:
+
+1. The label's `risk`.
+2. The words of the name, as in §4.3: the first word that is in a verb list
+   of `catalog/mcp-verbs.json` gives the tier.
+3. For a tool that is not an MCP tool, when no word of the name is listed:
+   the first listed word among the first 40 words of the description. A
+   description word matches a list entry when it equals the entry, or the
+   entry followed by `s` or `es` ("Sends an e-mail"). (`catalog/sdk.json`
+   `description`.)
+4. Otherwise `execute`: the Guard does not recognise the tool.
+
+Then, as in §4.3, `read` and `write` become `admin` when any word of the
+name is in the `admin` list. Then, for a tool that is not an MCP tool:
+`readOnlyHint: true` makes a tool of step 4 `read`, and
+`destructiveHint: true` makes a tool `destructive` unless it is already
+`destructive` or `admin`. An annotation never lowers a tier that came from
+the label, the name or the description.
+
+For an MCP tool only the name decides (steps 1, 2 and 4, and the `admin`
+rule). The capability of an MCP tool holds its risk (§4.3), and it must be
+the same string in every Guard, so descriptions and annotations, which the
+MCP server controls, do not change it.
+
+A tool is an MCP tool when the adapter names its server, or when its name
+has the form `mcp__<server>__<tool>`.
+
+**Capability**, first match: the label's `capability` (written
+`<resource>:<action>`, without a wildcard); for an MCP tool
+`mcp:<server>:<risk>:<tool>` (§4.3); otherwise `tool:<name>` with the name
+sanitised as in §4.1.
+
+**Tier capability.** A tool that is not an MCP tool also has the tier
+capability `tier:<risk>`, for example `tier:read`. The call counts as
+granted (§6.1 step 5) when the snapshot covers its capability **or** its
+tier capability. So `tier:read` grants every own tool of the tier `read`,
+`tool:send_email` grants one tool, and `tier:*` grants every own tool. An
+MCP tool has no tier capability: it is granted through `mcp:…` as on the
+other hosts. A hard rule (§5) and taint (§6.3) apply to a call that a tier
+capability grants exactly as to any other granted call.
+
+**Flags.**
+
+- `ingestsUntrusted`: the label; else the tier is `read` and one of: a word
+  of the name is in `untrustedToolWords`, the MCP server's name has a word
+  in `untrustedServerWords` (§4.3), or `openWorldHint` is `true`.
+- `egress`: the label; else the tier is `read` and a string argument of the
+  call starts with `http://` or `https://`.
+- `publicResult`: the label only. Without it, every call that runs counts
+  as reading private data (§6.3).
+- `persistsInstructions`: the label; else the tier is not `read` and a word
+  of the name is in `persistWords` of `catalog/sdk.json`.
+
+**Paths** (§4.4). The values of the arguments in the label's `pathArgs`,
+else of the arguments whose name is in `defaultPathArgs` of
+`catalog/sdk.json`, are paths; a relative one is joined to the working
+directory. In addition, every string value at any depth of the arguments
+(at most 200 values) that starts with one of `pathPrefixes` (`/`, `~`, `$`,
+`./`, `../`, `file://`) is a path. A value with a scheme other than `file:`
+is not a path.
+
+**Commands.** The arguments in the label's `commandArgs`, else the
+arguments whose name is in `defaultCommandArgs` (`command`, `cmd`, `code`,
+`script`, `shell`, `bash`, `sql`), hold a command or code when their value
+is a non-empty string. §5.3 scans each of them. A label with an empty
+`commandArgs` list turns the scan off for that tool.
+
+`vectors/classify.json` (cases with `"host": "sdk"`; a case gives `tool`,
+and optionally `description`, `annotations`, `label` and `server`) is the
+reference.
+
+**Names.** A Guard MUST NOT shorten the name of a tool or of an MCP server
+in anything that it decides, shows or sends. A cut name could be the name of
+another tool. Before every other step, a call is blocked with the reason
+`tool_name` unless LumoAuth can authorize the name (`names` in the catalog,
+which are the limits of `sdk-contract/vectors/tool-names.json`):
+
+- the name as the model sees it is a string of 1 to 128 characters;
+- the tool's own name (for an MCP tool the part after the server, else the
+  whole name) holds 1 to 80 bytes of UTF-8, none of `/`, `:`, `#`, `*`, and
+  no control character (Unicode category Cc: U+0000 to U+001F and U+007F to
+  U+009F);
+- the raw name of the MCP server, when the tool has one, holds 1 to 80
+  bytes of UTF-8, none of those four characters and no control character.
+  An empty server name given by an adapter means that the tool has no
+  server.
+
+The receipt of such a block carries `unknown` as its tool. A capability from
+a label holds at most 200 characters, with at most 128 before and at most
+128 after its last `:`; a label with a longer capability is refused when the
+tool is wrapped. `vectors/sdk-guard.json` (`names`) is the reference.
+
+### 11.4 Hard rules
+
+§5 applies with these path classes:
+
+| Class | Paths | Read | Write | Shell |
+|---|---|---|---|---|
+| `guard` | `~/.lumoauth/**`, `$LUMOAUTH_HOME/**` | deny | deny | deny |
+| `hostConfig` | the install directories of the SDK itself (the `lumoauth` package directory; `node_modules/@lumoauth/**`) | deny | deny | deny |
+| `secrets`, `secretFile`, `persistence` | as in §5.1 | as in §5.1 | as in §5.1 | as in §5.1 |
+
+The whole LumoAuth home is the Guard's, because the agent's key is in it.
+There is no `hostSkills` and no `hostState` class. The column is chosen by
+the call: `shell` for a call with a command argument, else `read` for the
+tier `read`, else `write`.
+
+§5.3 applies to every command argument (§11.3), with these patterns in the
+place of the host-specific ones (`catalog/sdk.json`):
+
+- deny: a package manager installs, removes or updates one of `packages`
+  (`lumoauth`; `@lumoauth/agent`, `@lumoauth/shared`), with or without a
+  version or extras;
+- deny: the command runs one of `adminCommands` (`lumoauth-guard`), or a
+  Python interpreter with `-m` and one of `adminModules` (`lumoauth.guard`);
+- deny: the command or code sets one of `protectedVariables`
+  (`LUMOAUTH_HOME`, `LUMOAUTH_GUARD_HOME`, `LUMOAUTH_AGENT_PROFILE`,
+  `LUMOAUTH_URL`, `LUMOAUTH_ORG_ID`, `LUMOAUTH_CUSTOM_DOMAIN`). Reading one
+  is allowed.
+
+The other patterns of §5.3 (crontab, service managers, pipes into a shell
+after untrusted input, `/proc/<pid>/environ` and the rest) are unchanged.
+§5.2 does not apply: there is no catalog with tool rules.
+
+`vectors/hard-rules.json` (cases with `"host": "sdk"`) is the reference.
+
+### 11.5 Presets and the decision
+
+Setup (§11.10) asks LumoAuth for the six tier capabilities. A preset says
+which of them are ticked in the enrollment checklist, and which tiers are
+blocked while they are not granted (`catalog/presets.json`, the `sdk` part
+of each preset: `allow` and `block`; `sdkDefault` names the default):
+
+| Preset | `read` | `write` | `execute` | `external` | `destructive` | `admin` |
+|---|---|---|---|---|---|---|
+| `observer` (default) | allow | ask | ask | ask | block | block |
+| `assistant` | allow | allow | ask | ask | ask | block |
+| `builder` | allow | allow | allow | ask | ask | ask |
+
+- `allow`: setup sends `tier:<risk>` with `checked: true`. The person who
+  approves the enrollment decides what is granted; LumoAuth may show a
+  capability unticked whatever the request says (§8.2).
+- `block`: setup stores the tier in `blockUngranted`.
+- `ask`: neither. The capability is not granted, so §6.1 step 7 asks.
+
+The table is the effect right after setup for a tool of the developer's
+own. Later the policy is what LumoAuth grants the agent: granting
+`tier:destructive`, or `tool:delete_customer`, on the agent's page makes
+that call run without a question on the next snapshot refresh, and removing
+a capability takes effect in the same way.
+
+§6.1 applies with one addition in step 6: a call that is not granted, and
+whose tier is in `blockUngranted`, is `denied`, as with `onUngranted: block`.
+
+Before a call is allowed or a person is asked, and again at the moment
+when the call is admitted, the run budget of §11.6 is checked.
+
+`vectors/sdk-guard.json` (`decide`, `presets`) is the reference.
+
+Taint (§6.3) is marked at the moment the Guard lets a call through, and
+again when the adapter reports that the call ended. Some frameworks run
+the tool outside the Guard's process, and the end of a call may never be
+reported.
+
+### 11.6 Run budgets
+
+The agent's budget policy in LumoAuth may hold `max_steps` and
+`timeout_seconds`. The Guard enforces both for a **run**. It reads the
+policy with the snapshot (§11.8).
+
+- A run is one execution of the agent. The adapter names it from the
+  framework's own run when the framework has one; otherwise the developer
+  marks it (`with guard.run():`, `guard.run(async () => …)`); otherwise the
+  process is one run.
+- `max_steps`: a call that the Guard lets run (allowed or approved) counts
+  as one step. A call that is blocked, refused or expired does not count.
+  When the framework stops a call after the Guard let it through, the
+  adapter gives the step back (`release`), once for a call.
+  When the count has reached `max_steps`, the next call is blocked with the
+  reason `budget_steps`.
+- `timeout_seconds`: when that many seconds have passed since the run
+  began, every further call of the run is blocked with the reason
+  `budget_timeout`. The time that a person takes to approve counts.
+- No policy, and a policy without the two keys, mean no limit. A key with a
+  value that is not a whole number above zero makes the budget unreadable,
+  and every call is blocked with the reason `budget_unreadable` (fail
+  closed).
+
+The receipt decision of all three is `blocked`. The other keys of the
+budget policy (tokens, cost) are not enforced by the Guard.
+
+A Guard may forget a run that had no call for 24 hours. A later call with
+the same run name then starts a new run.
+
+`vectors/sdk-guard.json` (`budget`) is the reference.
+
+### 11.7 Approvals
+
+**Channels**, by `approvals`:
+
+- `host`: the approval of the machine or of the application. By default
+  this is a prompt on the controlling terminal of the process (the prompt
+  reads the terminal, not standard input). The developer may give an
+  approval function of their own in its place. An adapter for a framework
+  that can pause a run for a person may use that pause ("interrupt") when
+  the developer turns it on.
+- `lumoauth`: a LumoAuth approval request (§7.5) **without** `on_behalf_of`:
+  it asks the agent's own owner, on every plan. The Guard prints where the
+  request went and the `approval_url` of the answer, and polls as in §7.5.
+- `auto` (default): `host` when the process has a controlling terminal (or
+  the developer gave an approval function), else `lumoauth`. When the first
+  channel cannot reach a person, the next one is tried for this call.
+- `off`: no approval; the call is `denied`.
+
+At the first tool call the Guard MUST print one line on standard error
+that says which channel is in use.
+
+The terminal prompt is meant for a developer's machine. An agent that can
+run commands in the same terminal session shares that terminal; a
+deployment where no person sits at the terminal uses `lumoauth` or the
+application's own approval function. On Windows the terminal prompt is not
+offered: `auto` goes to `lumoauth`, and with `host` and no approval function
+a call that needs approval is `denied` with a text that says so.
+
+**Text.** §6.4 applies without change: the title, the description, the
+hiding of secrets and the impact are built only from the tool's name, the
+classification and the arguments. No channel shows text that the model
+wrote about the call.
+
+**The approval is for one exact call.** Before anybody is asked, the Guard:
+
+1. makes a private deep copy of the arguments (a call whose arguments are
+   not an object, or have no JSON form, is blocked with the reason
+   `unbindable`);
+2. computes `call_sha256`: the lower-case hex SHA-256 of the UTF-8 bytes of
+   the RFC 8785 canonical JSON of
+   `{"arguments": <arguments>, "name": <tool name>}`, with `{}` for absent
+   arguments (`vectors/call-digest.json`; LumoAuth computes the same digest);
+3. asks with that digest attached to the request.
+
+After approval the adapter MUST run the tool with the private copy, and
+with nothing else. Where a framework hands the arguments to the tool again
+at a later point, the adapter MUST compare their digest with the approved
+digest and block a difference with the reason `call_changed`.
+
+Every LumoAuth request that the Guard creates carries
+`authorization_details`:
+`{"type": <capability up to its last ":">, "actions": [<its last segment>], "call_sha256": <digest>}`,
+for example `{"type": "tool", "actions": ["send_email"], "call_sha256": "…"}`.
+LumoAuth then releases the approval for that call only, once. After the
+status `approved`, and before the tool runs, the Guard redeems the
+approval: `POST /orgs/{org}/api/v1/agents/me/approvals/{approval_token}/redeem`
+with `{"call_sha256": <digest>}`. The tool runs **only** after the answer
+`200` with `"redeemed": true`. Every other answer stops the call: a refusal
+with `"redeemed": false` (`call_mismatch`, `grant_used`, `not_approved`,
+`grant_not_active`, `limit_exceeded` and the rest), any other status, and
+every transport failure. The call is then blocked with the reason
+`call_changed`, and the detail names the case and ends with the server's
+error code, for example "this approval was already used for a call
+(grant_used)". Because LumoAuth releases an approval once, a status or a
+token that is replayed later, also after a restart, releases nothing: the
+second redemption is refused (`409 grant_used`). An approval through
+LumoAuth is never remembered. Each SDK keeps this exchange in one function
+(`redeem_approved_call` / `redeemApprovedCall`).
+
+A request that LumoAuth does not take (`403 plan_limit_reached`,
+`409 owner_unavailable`, `429 limit_exceeded`,
+`429 too_many_pending_approvals`, `400 on_behalf_of_required` and the
+like) reached no person on this channel. The reason is given to the model
+with the refusal; it is never an unhandled failure of the run.
+
+**A run that pauses.** Some frameworks stop a run, store its state, and
+start it again when the person has answered, possibly in another process.
+The stored state can change in between. For such a framework:
+
+- When a call needs approval, the Guard creates a pending approval and
+  gives the adapter an interrupt value for the framework:
+  `{"type": "lumoauth_guard_approval", "id", "title", "description", "tool", "capability", "risk", "call_sha256", "issued_at", "seal"}`.
+  `id` is the framework's tool call id. `seal` is an HMAC-SHA-256 over
+  `id`, `call_sha256` and `issued_at` (joined with line feeds) with a key
+  that the Guard derives from the agent's private key file.
+- At resume the Guard runs the whole decision of §6.1 again for the call
+  as it is then: a lock, a suspended agent, a hard rule or the budget still
+  stops it.
+- The answer releases the call only when the Guard can tell which call the
+  person saw, and that call is the call about to run. Two proofs count:
+  the pending approval that the same process kept, when the framework has
+  come back to the same tool call id; or the `seal` in the resume value,
+  which the application builds from the interrupt value
+  (`approve(value)` / `deny(value)`), not older than 24 hours and not used
+  before. A pending approval that was created in the same
+  pass proves nothing. Without a proof, or when the digest of the current
+  arguments differs from the digest of the proof, the call is blocked with
+  the reason `call_changed`.
+- **One answer releases one call.** No LumoAuth redemption exists on this
+  path, so the Guard itself records the use. Before it releases the call,
+  it marks the seal as used: in memory, and for a Guard with a stored
+  enrollment as an empty file in the folder `<profile>.guard.seals` next to
+  the enrollment (§11.2). The file's name is the SHA-256 of the seal, and
+  the file is created with "fail if it exists", so two processes on one
+  machine cannot both use one answer and a stored answer does not work again
+  after a restart. A plain yes in the process that asked marks the seal of
+  the request that waited. When the folder cannot be written, an answer that
+  has only its seal is refused; the process that asked still accepts its own
+  pending approval once. Marks older than 25 hours are removed. Workers that
+  do not share the folder are bounded only by the 24 hours of the seal; an
+  application that needs one use across machines uses `approvals: lumoauth`.
+- An answer that names a call (`id`, `call_sha256`) must name the call that
+  waits. An answer for an earlier request under the same id does not release
+  a later, different call.
+- An adapter accepts a plain yes only where the framework ties the answer
+  to one tool call id. Where the framework matches answers to pauses by
+  their order, the adapter accepts only `approve(value)` and `deny(value)`.
+
+**Limits per session** (`catalog/sdk.json` `approvalLimits`):
+
+- one approval request is open at a time for a session; further calls of
+  the session that need approval wait their turn;
+- at most 6 requests in 60 seconds; a further one is `denied` with the
+  reason `approval_rate`, and nobody is asked;
+- after 3 requests in a row that a person refused or did not answer, the
+  session asks nobody for 300 seconds: such calls are `denied` with the
+  reason `approval_flood`. An approval ends the row.
+
+**Remembered approvals.** With `rememberApprovals`, a person may answer
+"for this session" in the terminal prompt (or the application's approval
+function or resume value may say `remember`), and only for an approval
+whose reason is `not_granted` (§6.4). The Guard then lets later calls of
+the same capability in the same session run without a question:
+
+- the key is the session and the capability, so it covers other arguments
+  and other tools with that capability;
+- it is kept in memory only, ends with the process, and ends 8 hours after
+  the answer (`REMEMBER_SECONDS`), whichever comes first;
+- every other step still decides first: the lock, the snapshot, the hard
+  rules, the budget and the approval limits;
+- hard-rule and taint approvals are asked every time;
+- an approval through LumoAuth never sets it.
+
+Outcomes: approved → the call runs (`approved`); refused → `refused`; no
+answer in `approvalTimeoutSeconds` → `expired`; no channel reached a
+person → `denied`. Each is a typed error of the SDK, and the adapter gives
+its text to the model as the result of the tool call, so the model learns
+that the call was refused and the run goes on.
+
+`vectors/sdk-guard.json` (`binding`, `approvalLimits`, `reasons`,
+`receiptDecisions`) is the reference.
+
+### 11.8 Snapshot and the kill switch
+
+The snapshot (§7.2) and the budget policy are read through the SDK's public
+client. The Guard has no background timer: before a decision it reads both
+again when the snapshot is older than `refreshSeconds`. A refresh counts
+only when both were read.
+
+- An answer that refuses the agent (no token, 400, 401, 403) clears the
+  snapshot at once.
+- A failure to reach LumoAuth keeps the last snapshot until it is older
+  than `refreshSeconds + offlineGraceSeconds`; a failed refresh is tried
+  again after 5 seconds at the earliest.
+
+So an agent that is suspended, deactivated or deleted in LumoAuth has its
+next tool call blocked at most `refreshSeconds` later (60 by default, 30 at
+least), and an agent that cannot reach LumoAuth at all runs for at most
+`refreshSeconds + offlineGraceSeconds` (360 by default) on its last
+snapshot. Each SDK MUST state these two numbers where it documents the
+kill switch.
+
+### 11.9 The record of tool calls, usage and the outcome hook
+
+With `receipts`, the Guard reports every call that it decided to LumoAuth's
+signed action record (`POST /agents/me/tool-calls`, §7.4;
+`sdk-contract/vectors/tool-call-receipts.json`). One report holds:
+
+- `tool` and, for an MCP tool, `server_id`;
+- `decision`: `allowed`, `approved`, `denied`, `refused`, `expired` or
+  `blocked` (`receiptDecisions` in `vectors/sdk-guard.json`);
+- `outcome`: `succeeded`, `failed`, or `not_run` for a call that was stopped
+  or given back;
+- `error_code`: for a stopped call the Guard's reason code (`not_granted`,
+  `approval_refused`, `call_changed`, …); for a failed call the kind of the
+  error. Never a message;
+- `arguments_sha256`, `duration_ms`, `occurred_at`. Never the arguments and
+  never the result: the route has no member for them;
+- `traceparent`: the W3C trace context of the call;
+- for a call that ran under a LumoAuth approval: `action_id`, the id of
+  LumoAuth's own record (the `Lumo-Action-Id` header of the redemption, else
+  of the approval request), and `task_id`, the task id of the request, when
+  it has the form that the route takes.
+
+**One trace per call.** The Guard takes the trace of a call from the first
+source that gives one: the `traceparent_provider` / `traceparentProvider`
+of the agent client, the current OpenTelemetry span, else a new trace. The
+calls of one named run share the trace of the run. The approval request,
+every status request and the redemption of the call carry that
+`traceparent`, and so does its report. One trace ID therefore joins
+LumoAuth's records of the approval request, the answer, the use of the
+approval and the reported outcome.
+
+Reports are queued in memory (at most 1000) and sent through the SDK's
+client; nothing is spooled to disk. Each SDK builds the report in one
+function (`report_outcome` / `reportOutcome`).
+
+`receipts` is false in a Guard without a settings file. Set-up of the host
+`sdk` turns it on (§11.10). For the host plugins it stays off unless the
+owner said yes (§3.1). `reportUsage` is off unless the developer said yes;
+with it, an adapter that sees the model's token counts passes them on
+(§7.6).
+
+### 11.10 Setup, status, self-test
+
+`python -m lumoauth.guard setup` / `npx lumoauth-guard setup`:
+
+1. Find LumoAuth as in §8.1 step 1 (`--url`, `--region` with `--org`), or
+   from `LUMOAUTH_URL` and `LUMOAUTH_ORG_ID`.
+2. Ask, or take from flags, the preset (§11.5). Then say in one sentence
+   what the record of tool calls sends ("For each tool call that the Guard
+   decides, it sends LumoAuth the tool's name, the decision, the outcome,
+   the duration and a digest of the arguments, never their values.") and
+   ask whether to send these records, with the default yes (`--receipts`,
+   `--no-receipts`). The developer sets up an agent of their own
+   organization, so the record is on unless they say no. Token counts are
+   asked with the default no (`--report-usage`). A run that asks nothing
+   (`--yes`, or no terminal) prints the same sentence, uses the default
+   preset, sends the records and sends no token counts.
+3. Enroll by code with the SDK's enrollment call (§8.2, `host: "other"`):
+   the capabilities are the six tier capabilities, each with the tier's
+   `label` of `catalog/capabilities.json`, its `risk`, and `checked` as the
+   preset says. The link, the code and the key fingerprint are shown; a
+   signed-in person approves. No secret is written to an environment file.
+4. Write `<profile>.guard.json`.
+5. Run the self-test, which shows three results with probe tools that do
+   nothing: a call of an allowed tier ran; a call of a tier that asks waits
+   for a person (and runs when the person at the terminal approves); a call
+   of a blocked tier did not run (for a preset that blocks no tier: a read
+   of an SSH key, which a hard rule blocks). Then it prints the address of
+   the agent's page in LumoAuth, where its audit entries are listed.
+
+`status` prints the agent, its status, the lock, the preset, the approval
+channel in use, the granted capabilities, the two numbers of §11.8, the
+budget and whether reporting is on. `selftest` repeats step 5. `lock` and
+`unlock` create and remove `<profile>.guard.lock`.
+
+### 11.11 Adapters
+
+An adapter for a framework MUST:
+
+1. wrap a tool list in one call and return tools of the framework's own
+   type, with name, description, argument schema and result unchanged;
+2. give the Guard the tool's name, description, annotations, MCP server
+   and label, and the arguments of the call as the model produced them,
+   without the values that the framework injects itself (state, context,
+   call ids);
+3. run the tool only after the Guard returned a ticket, and only with the
+   ticket's arguments (§11.7);
+4. report every stop to the model as a refused tool call, in the way the
+   framework reports a failed tool call, without ending the run;
+5. name the session (for taint, remembered approvals and the approval
+   limits) and the run (for the budget) from the framework's own ids where
+   it has them;
+6. import the framework only when one of its tools is wrapped, so that the
+   SDK works without it;
+7. where it uses the framework's pause for approvals, follow "A run that
+   pauses" in §11.7, and refuse a resume whose arguments differ.
+
+An SDK MUST leave out a framework that cannot meet these points, and its
+documentation MUST list, for each supported framework, the tool calls that
+the adapter does not see.

@@ -210,8 +210,9 @@ def _run(opts: SetupOptions, io: SetupIO, home: GuardHome) -> int:
     approvals = opts.approvals
     if approvals is None and interactive:
         approvals = _choose(io, "Where should a person approve calls that need approval?", [
-            ("auto", "The LumoAuth app when the agent may ask its owner, else Hermes's own prompt"),
-            ("lumoauth", "Only the LumoAuth app on the owner's phone"),
+            ("auto", "LumoAuth first (the owner's approvals inbox, the LumoAuth app, Slack or Discord), "
+                     "and Hermes's own prompt when LumoAuth reaches no app and no channel"),
+            ("lumoauth", "Only LumoAuth: the owner's approvals inbox, the LumoAuth app, Slack or Discord"),
             ("host", "Only Hermes's own prompt (terminal or chat buttons)"),
             ("off", "Nowhere: block every call that needs approval"),
         ], "auto")
@@ -225,7 +226,8 @@ def _run(opts: SetupOptions, io: SetupIO, home: GuardHome) -> int:
     receipts = opts.receipts
     if receipts is None and interactive:
         out("LumoAuth can keep an audit log of the Guard's decisions. Each entry names the tool, the decision "
-            "and how the call ended, with a SHA-256 hash of the arguments. The arguments stay on this machine.")
+            "and how the call ended, with a SHA-256 hash of the arguments. A receipt never holds the arguments. "
+            "An approval request through LumoAuth shows them to the person, unless approvalDetails is none.")
         receipts = _yes_no(io, "Send a receipt for each decision to LumoAuth?")
         out("")
     report_usage = opts.report_usage
@@ -250,7 +252,8 @@ def _run(opts: SetupOptions, io: SetupIO, home: GuardHome) -> int:
         "host_label": host_label,
         "jwks": key.jwks(),
         "capabilities": checklist(preset, servers),
-        "delegation": approvals in ("auto", "lumoauth"),
+        # Approvals by the agent's own owner need no right to act on behalf of users (SPEC §7.5).
+        "delegation": False,
         "inventory": {"tools": tools, "mcp_servers": [{"name": s[:64]} for s in servers[:100]]},
     }
     try:
@@ -322,10 +325,11 @@ def _run(opts: SetupOptions, io: SetupIO, home: GuardHome) -> int:
     out(f"Receipts: {'on' if receipts else 'off'}. Token counts: {'on' if report_usage else 'off'}. "
         "To change them, set `receipts` or `reportUsage` in config.json.")
 
-    lumoauth_possible = approvals == "lumoauth" or (approvals == "auto" and can_act)
-    if approvals == "lumoauth" and not can_act:
-        out("Note: the agent may not act on behalf of its owner, so LumoAuth app approvals are not possible. "
-            "Calls that need approval are blocked until you allow delegation in LumoAuth.")
+    # A LumoAuth approval asks the agent's owner and needs no switch on the agent (SPEC §7.5).
+    lumoauth_possible = approvals in ("lumoauth", "auto")
+    if lumoauth_possible:
+        out("Approvals through LumoAuth go to the owner's approvals inbox, and to the LumoAuth app when the owner "
+            "has it. Slack and Discord approval channels are part of the Agent Governance add-on.")
     if opts.host_config:
         try:
             changes = configure_hermes(HOOK_TIMEOUT if lumoauth_possible else None, home=io.hermes_home)

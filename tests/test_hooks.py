@@ -278,13 +278,14 @@ def test_offline_grace_keeps_the_last_snapshot(tmp_path, mock, monkeypatch):
 
 
 def test_push_approval_approved(tmp_path, mock):
-    s = set_up_guard(tmp_path, mock, canActOnBehalfOfUsers=True)
+    s = set_up_guard(tmp_path, mock)
+    mock.state.approval_delivery = ["inbox", "push"]  # the owner has the LumoAuth app
     mock.state.approval_statuses.extend(["pending", "approved"])
     args = {"command": "make deploy"}
     assert s.guard.pre_tool_call(**call_kwargs("terminal", args)) is None
     [request] = mock.state.approvals
     assert request["task_id"] == "hermes-call-1"
-    assert request["impact"] == "high" and request["on_behalf_of"]
+    assert request["impact"] == "high" and "on_behalf_of" not in request
     assert request["expires_in"] == 175  # the hook timeout (180) minus 5 s
     assert request["meta"] == {"kind": "tool_call", "host": "hermes", "tool": "terminal", "capability": "shell:exec",
                                "risk": "execute", "why": "Not granted to this agent", "title": "Allow terminal?",
@@ -296,7 +297,7 @@ def test_push_approval_approved(tmp_path, mock):
 
 
 def test_push_approval_denied_and_expired(tmp_path, mock):
-    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True)
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth")
     mock.state.approval_statuses.extend(["denied"])
     result = s.guard.pre_tool_call(**call_kwargs("terminal", {"command": "x"}))
     assert result["action"] == "block" and "refused" in result["message"]
@@ -309,7 +310,7 @@ def test_push_approval_denied_and_expired(tmp_path, mock):
 
 def test_push_polling_is_capped_by_the_hook_timeout(tmp_path, mock):
     clock = {"t": 0.0}
-    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True,
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth",
                      host=FakeHost(hook_timeout=30))
     import lumoauth_hermes.guard as guard_module
 
@@ -330,17 +331,18 @@ def test_push_polling_is_capped_by_the_hook_timeout(tmp_path, mock):
 
 @pytest.mark.parametrize("status", [202, 428, 403])
 def test_push_unavailable_falls_back_to_host_in_auto(tmp_path, mock, status):
-    s = set_up_guard(tmp_path, mock, canActOnBehalfOfUsers=True)
+    s = set_up_guard(tmp_path, mock)
     mock.state.approval_create_status = status
     result = s.guard.pre_tool_call(**call_kwargs("terminal", {"command": "x"}))
     assert result["action"] == "approve"
 
 
 def test_push_unavailable_blocks_in_lumoauth_mode(tmp_path, mock):
-    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True)
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth")
     mock.state.approval_create_status = 428
     result = s.guard.pre_tool_call(**call_kwargs("terminal", {"command": "x"}))
-    assert result["action"] == "block" and "LumoAuth app" in result["message"]
+    assert result["action"] == "block"
+    assert "approval through LumoAuth is not possible: the owner has no LumoAuth app enrolled." in result["message"]
 
 
 def test_approvals_off_blocks(tmp_path, mock):
@@ -420,9 +422,10 @@ def test_receipts_off_sends_nothing(tmp_path, mock):
 
 def test_without_a_yes_in_setup_nothing_is_reported_but_approvals_still_work(tmp_path, mock):
     s = set_up_guard(tmp_path, mock, configure=False)
-    data = mock.config(s.key.kid, canActOnBehalfOfUsers=True)
+    data = mock.config(s.key.kid)
     del data["receipts"], data["reportUsage"]
     s.home.write_config(data)
+    mock.state.approval_delivery = ["inbox", "push"]  # the owner has the LumoAuth app
     mock.state.approval_statuses.extend(["approved"])
     args = {"command": "make deploy"}
     assert s.guard.pre_tool_call(**call_kwargs("read_file", {"path": "a"})) is None
@@ -527,7 +530,7 @@ def test_egress_untrusted_first_then_private_data(tmp_path, mock):
 
 
 def test_push_network_error_falls_back_to_host_in_auto(tmp_path, mock, monkeypatch):
-    s = set_up_guard(tmp_path, mock, canActOnBehalfOfUsers=True)
+    s = set_up_guard(tmp_path, mock)
     assert s.guard.pre_tool_call(**call_kwargs("read_file", {"path": "a"})) is None  # snapshot loaded
 
     from lumoauth_hermes.client import NetworkError
@@ -542,7 +545,7 @@ def test_push_network_error_falls_back_to_host_in_auto(tmp_path, mock, monkeypat
 
 @pytest.mark.parametrize("hook_timeout,expires_in", [(180, 175), (30, 60), (0, 600), (900, 600)])
 def test_approval_expires_in_follows_the_polling_time(tmp_path, mock, hook_timeout, expires_in):
-    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True,
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth",
                      host=FakeHost(hook_timeout=hook_timeout))
     mock.state.approval_statuses.extend(["denied"])
     s.guard.pre_tool_call(**call_kwargs("terminal", {"command": "x"}))
@@ -550,7 +553,7 @@ def test_approval_expires_in_follows_the_polling_time(tmp_path, mock, hook_timeo
 
 
 def test_mcp_approval_meta_names_the_server_and_hides_secrets(tmp_path, mock):
-    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True)
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth")
     mock.state.approval_statuses.extend(["denied"])
     args = {"to": "alex@example.com", "api_key": "sk-123", "body": "line1\nline2"}
     s.guard.pre_tool_call(**call_kwargs("mcp__gmail__send_email", args))
@@ -562,7 +565,7 @@ def test_mcp_approval_meta_names_the_server_and_hides_secrets(tmp_path, mock):
 
 
 def test_secrets_nested_or_inside_a_command_never_reach_lumoauth(tmp_path, mock):
-    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True)
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth")
     mock.state.approval_statuses.extend(["denied"])
     command = 'curl -H "Authorization: Bearer abc.def" -u ada:pw1 https://x.example/?token=t0k'
     s.guard.pre_tool_call(**call_kwargs("terminal", {"command": command, "env": {"DB": {"password": "pw2"}}}))
@@ -576,7 +579,7 @@ def test_secrets_nested_or_inside_a_command_never_reach_lumoauth(tmp_path, mock)
 
 
 def test_approval_details_none_sends_no_argument_values(tmp_path, mock):
-    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True, approvalDetails="none")
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth", approvalDetails="none")
     mock.state.approval_statuses.extend(["denied"])
     s.guard.pre_tool_call(**call_kwargs("mcp__gmail__send_email", {"to": "alex@example.com", "body": "private"}))
     request = mock.state.approvals[0]
@@ -598,7 +601,7 @@ def test_approval_details_none_keeps_host_prompts_detailed(tmp_path, mock):
                                                                    "the LumoAuth app, Slack and Discord"),
                                             (None, "LumoAuth"), (["pager"], "LumoAuth")])
 def test_where_to_answer_is_shown_while_waiting_and_after(tmp_path, mock, delivery, where):
-    s = set_up_guard(tmp_path, mock, approvals="lumoauth", canActOnBehalfOfUsers=True)
+    s = set_up_guard(tmp_path, mock, approvals="lumoauth")
     mock.state.approval_delivery = delivery
     mock.state.approval_statuses.extend(["pending", "denied"])
     seen = []

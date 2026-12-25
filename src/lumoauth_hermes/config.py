@@ -95,6 +95,8 @@ class GuardConfig:
     def key_id(self) -> str:
         return str(self.data["keyId"])
 
+    # Set-up stores these two members, and an existing config.json has them. Nothing decides by them:
+    # an approval request names nobody, so LumoAuth asks the agent's own owner (SPEC §7.5).
     @property
     def owner_user_id(self) -> str:
         return str(self.data.get("ownerUserId") or "")
@@ -133,8 +135,8 @@ class GuardConfig:
                               offline_grace_seconds=self.get("offlineGraceSeconds"), taint=self.taint)
 
     def lumoauth_approvals_possible(self) -> bool:
-        """Whether a call may wait for the LumoAuth app (and needs a long hook timeout)."""
-        return self.approvals == "lumoauth" or (self.approvals == "auto" and self.can_act_on_behalf)
+        """Whether a call may wait for an answer in LumoAuth (and needs a long hook timeout)."""
+        return self.approvals in ("lumoauth", "auto")
 
 
 def _bounded_int(data: dict[str, Any], key: str, low: int, high: int, warnings: list[str]) -> None:

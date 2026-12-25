@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._version import __version__
+from .binding import CANNOT_BIND
 from .client import AgentClient, AuthError, LumoAuthError
 from .config import ConfigError, GuardHome, mode_of
 from .keys import load as load_key
@@ -79,8 +80,8 @@ def _channel(cfg) -> str:
     if cfg.approvals == "host":
         return "Hermes prompt"
     if cfg.approvals == "lumoauth":
-        return "LumoAuth app" if cfg.can_act_on_behalf else "none: delegation is off in LumoAuth"
-    return "LumoAuth app, then Hermes prompt" if cfg.can_act_on_behalf else "Hermes prompt"
+        return "LumoAuth: the owner's approvals inbox, the LumoAuth app, Slack or Discord"
+    return "LumoAuth first, Hermes prompt when LumoAuth reaches no app and no channel"
 
 
 def format_text(data: dict[str, Any]) -> str:
@@ -130,9 +131,15 @@ def format_text(data: dict[str, Any]) -> str:
             row("Last error:", runtime["lastError"])
         if runtime.get("askFallback"):
             row("Ask API:", runtime["askFallback"])
+        if runtime.get("cannotBindApprovals"):
+            row("Binding:", f"{CANNOT_BIND} (found {runtime['cannotBindApprovals']})")
+        problem = runtime.get("approvalProblem")
+        if isinstance(problem, dict) and problem.get("text"):
+            row("Approval:", f"last problem at {problem.get('at')} ({problem.get('code')}): {problem['text']}")
         for item in runtime.get("waiting") or []:
             row("Waiting:", f"for approval in {item.get('where')}: {item.get('tool')} ({item.get('capability')}), "
-                            f"since {item.get('since')}")
+                            f"since {item.get('since')}"
+                            + (f". The owner answers at {item['url']}" if item.get("url") else ""))
         recent = runtime.get("recent") or []
         if recent:
             lines.append("  Recent decisions:")
@@ -162,7 +169,13 @@ def chat_status(guard: Any = None, home: GuardHome | None = None) -> str:
         else:
             lines.append(f"LumoAuth status: agent {snap.status}, {len(snap.capabilities)} capabilities granted.")
         for item in list(guard.waiting.values()):
-            lines.append(f"Waiting for approval in {item['where']}: {item['tool']}.")
+            lines.append(f"Waiting for approval in {item['where']}: {item['tool']}."
+                         + (f" The owner answers at {item['url']}" if item.get("url") else ""))
+        if getattr(guard, "_cannot_redeem", None) is not None:
+            lines.append(CANNOT_BIND)
+        problem = getattr(guard, "_approval_problem", None)
+        if problem:
+            lines.append(f"Last approval problem ({problem['code']}): {problem['text']}")
         counts = dict(guard.counters.counts)
         if counts:
             lines.append("Decisions so far: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))

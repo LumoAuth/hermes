@@ -16,12 +16,13 @@ from typing import Any
 
 import httpx
 
-from . import approval_text, hard_rules
+from . import approval_text, binding, hard_rules
+from .binding import BoundCall, Redeemed, authorization_details, details_problem, redeem_approved_call
 from .canonical import arguments_sha256
 from .capabilities import any_covers
 from .classify import Classification, classify
 from .client import AgentClient, AuthError, LumoAuthError
-from .config import ConfigError, GuardConfig, GuardHome
+from .config import ConfigError, GuardConfig, GuardHome, is_allowed_url
 from .decide import ALLOW, APPROVE, BLOCK, REASONS, Decision, decide
 from .environment import Env, current_env
 from .hermes_host import HermesHost
@@ -56,19 +57,42 @@ ASK_CACHE_SECONDS = 30.0
 POLL_SECONDS = 2.0
 MIN_APPROVAL_SECONDS = 60
 MAX_APPROVAL_SECONDS = 600
-_DELIVERY = {"push": "the LumoAuth app", "slack": "Slack", "discord": "Discord"}
+#: The longest wait for the answer to a redeem request (SPEC §11.7).
+REDEEM_TIMEOUT = 5.0
+#: After LumoAuth answered that it does not know the redeem request, the Guard asks again this much later.
+REDEEM_RETRY_SECONDS = 300.0
+#: Where a request can go, in the order of the text. The owner's approvals inbox on the web takes every
+#: request; it notifies nobody.
+_DELIVERY = {"push": "the LumoAuth app", "slack": "Slack", "discord": "Discord",
+             "inbox": "the LumoAuth approvals inbox"}
+#: With ``approvals: auto``, after a request that reached only the inbox, Hermes asks for this long.
+INBOX_ONLY_SECONDS = 3600.0
+INBOX_ONLY = "LumoAuth reached no app and no approval channel of the owner"
+#: Why LumoAuth did not take an approval request, by LumoAuth's code, for the person who runs the plugin.
+CREATE_REFUSALS = {
+    "on_behalf_of_required": "this agent has no owner in LumoAuth. Set an owner on the agent's page in LumoAuth.",
+    "owner_unavailable": "the account of the agent's owner cannot answer in LumoAuth. It is deactivated, blocked "
+                         "or deleted. Set another owner on the agent's page.",
+    "plan_limit_reached": "your organization used this month's approval requests of its plan. Approvals in Hermes "
+                          "still work. The count starts again next month, and a paid plan has no monthly limit.",
+    "too_many_pending_approvals": "too many approval requests of this agent still wait for an answer. Answer or "
+                                  "wait for them, then try again.",
+    "limit_exceeded": "a limit rule of your organization refuses this action.",
+}
 
 
 def delivery_text(delivery: Any) -> str:
     """Where a LumoAuth approval request went, for people: "the LumoAuth app and Slack"."""
-    names: list[str] = []
-    for item in delivery if isinstance(delivery, list) else []:
-        name = _DELIVERY.get(item) if isinstance(item, str) else None
-        if name and name not in names:
-            names.append(name)
+    given = [item for item in delivery if isinstance(item, str)] if isinstance(delivery, list) else []
+    names = [text for key, text in _DELIVERY.items() if key in given]
     if not names:
         return "LumoAuth"
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def inbox_only(delivery: Any) -> bool:
+    """True when a request went to the owner's approvals inbox and nowhere else: nobody was notified."""
+    return isinstance(delivery, list) and bool(delivery) and all(item == "inbox" for item in delivery)
 STATUS_WRITE_SECONDS = 10.0
 PREFIX = "Blocked by LumoAuth Guard."
 
@@ -121,6 +145,14 @@ class Guard:
         self._ask_note: str | None = None
         #: LumoAuth approvals that a call is waiting for: task id -> what and where.
         self.waiting: dict[str, dict[str, str]] = {}
+        #: Set when LumoAuth answered that it does not know the redeem request (SPEC §11.7):
+        #: when the Guard last saw it (monotonic) and since when (text, for status).
+        self._cannot_redeem: tuple[float, str] | None = None
+        self._cannot_redeem_logged = False
+        #: ``approvals: auto``: until when (monotonic) Hermes asks, after a request that reached only the inbox.
+        self._inbox_only_until = 0.0
+        #: Why LumoAuth last took no approval request, or asked nobody: code, text, time (for status and doctor).
+        self._approval_problem: dict[str, str] | None = None
         self._worker: threading.Thread | None = None
         self._stop = threading.Event()
         self._adopted = False
@@ -173,6 +205,9 @@ class Guard:
         self.snapshots.clear("the configuration changed")
         self.snapshots.last_attempt = 0.0  # nothing was tried with this configuration yet
         self._ask_cache.clear()
+        self._cannot_redeem = None  # the new configuration may name another LumoAuth
+        self._inbox_only_until = 0.0
+        self._approval_problem = None
 
     @property
     def client(self) -> AgentClient | None:
@@ -323,6 +358,8 @@ class Guard:
             },
             "lastError": self.snapshots.last_error,
             "askFallback": self._ask_note,
+            "cannotBindApprovals": None if self._cannot_redeem is None else self._cannot_redeem[1],
+            "approvalProblem": self._approval_problem,
             "senderConstrained": None if self._client is None else self._client.sender_constrained,
             "receipts": {"queued": len(self.receipts), "pending": self.receipts.pending_count,
                          "sent": self.receipts.sent, "dropped": self.receipts.dropped,
@@ -344,7 +381,7 @@ class Guard:
         try:
             return self._pre_tool_call(str(tool_name or ""), args if isinstance(args, dict) else {},
                                        str(task_id or ""), str(session_id or ""), str(tool_call_id or ""),
-                                       str(conversation_id or ""))
+                                       str(conversation_id or ""), BoundCall.of(tool_name, args))
         except Exception as exc:  # fail closed, never raise into Hermes
             logger.error("LumoAuth Guard could not check a call to %s: %s", str(tool_name)[:100],
                          type(exc).__name__)
@@ -360,7 +397,13 @@ class Guard:
         return tuple(keys)
 
     def _pre_tool_call(self, tool_name: str, args: dict[str, Any], task_id: str, session_id: str,
-                       tool_call_id: str, conversation_id: str) -> dict[str, Any] | None:
+                       tool_call_id: str, conversation_id: str, call: BoundCall | None = None,
+                       ) -> dict[str, Any] | None:
+        call = call if call is not None else BoundCall.of(tool_name, args)
+        if call.frozen is not None:
+            # SPEC §11.7: one private copy of the arguments, taken before anybody is asked. The decision,
+            # the approval text and the digest of the call all come from this copy.
+            args = call.frozen
         cfg, key, problem = self.state()
         if cfg is not None and problem is None:
             self.ensure_worker()
@@ -415,11 +458,11 @@ class Guard:
         if decision.outcome != APPROVE or cfg is None:
             raise RuntimeError("unexpected decision")
         return self._approve(cfg, cls, call_args, sha, decision, hard, tool_call_id, session_id, taint_keys,
-                             audit_id, link)
+                             audit_id, link, call)
 
     def _approve(self, cfg: GuardConfig, cls: Classification, args: dict[str, Any], sha: str, decision: Decision,
                  hard: hard_rules.HardRule, tool_call_id: str, session_id: str, taint_keys: tuple[str, ...],
-                 audit_id: str | None, link: _Link) -> dict[str, Any] | None:
+                 audit_id: str | None, link: _Link, call: BoundCall) -> dict[str, Any] | None:
         why = REASONS.get(decision.reason, decision.reason)
         text = approval_text.build(
             tool=cls.tool, capability=cls.capability, risk=cls.risk, why=why, args=args, server=cls.server,
@@ -427,11 +470,19 @@ class Guard:
             hard_rule=decision.reason == "hard_rule_approve",
         )
         name = cls.raw_name or cls.tool
-        channel = cfg.approvals
-        if channel == "auto":
-            channel = "lumoauth" if cfg.can_act_on_behalf else "host"
-        if channel == "lumoauth":
-            result, detail = self._push_approval(cfg, cls, sha, text, tool_call_id, why)
+        # SPEC §7.5: a request without on_behalf_of asks the agent's own owner, on every plan. So `auto`
+        # asks through LumoAuth first, and Hermes's own prompt takes the call when LumoAuth is not available.
+        if cfg.approvals in ("lumoauth", "auto"):
+            asked = self._push_approval(cfg, cls, sha, text, tool_call_id, why, call)
+            result, detail = asked.result, asked.detail
+            if result == "blocked":
+                # SPEC §11.7: the approval is for one exact call. Without a digest nobody is asked; after an
+                # approval, a changed call and an approval that LumoAuth did not release both stop the call.
+                note = asked.code if asked.redeemed is None else f"{asked.code} ({asked.redeemed.code})"
+                self._record(name, "blocked", note)
+                self._final_receipt(cls, sha, "blocked", asked.code, audit_id=audit_id)
+                return {"action": "block", "message": self._block_message(
+                    decision, cfg, cls, hard, None, outcome=asked.code, detail=detail, redeemed=asked.redeemed)}
             if result == "approved":
                 self._record(name, "approved", decision.reason)
                 self._pending(cls, sha, "approved", tool_call_id, session_id, taint_keys, audit_id=audit_id,
@@ -468,19 +519,39 @@ class Guard:
         return {"action": "approve", "message": text.description, "rule_key": rule_key}
 
     def _push_approval(self, cfg: GuardConfig, cls: Classification, sha: str, text: approval_text.ApprovalText,
-                       tool_call_id: str, why: str) -> tuple[str, str]:
-        """LumoAuth approval in the app, Slack or Discord (SPEC §7.5): approved / refused / expired /
-        unavailable, and a detail (for refused and expired: where the person was asked)."""
+                       tool_call_id: str, why: str, call: BoundCall) -> _Asked:
+        """LumoAuth approval by the agent's owner: in the approvals inbox, the app, Slack or Discord
+        (SPEC §7.5, §11.7).
+
+        ``approved`` means: a person approved the call, LumoAuth released the approval for exactly this
+        call (the redeem request), and the host still holds that call. ``refused`` and ``expired`` carry
+        where the person was asked. ``unavailable`` means that nobody could be asked on this channel.
+        ``blocked`` means that the call does not run whatever the channel: it has no digest, it changed
+        after the person was asked, or LumoAuth did not release the approval.
+        """
         client = self._client
         if client is None:
-            return "unavailable", "LumoAuth is not set up on this machine"
-        if not cfg.owner_user_id:
-            return "unavailable", "the agent has no owner to ask"
+            return _Asked("unavailable", "LumoAuth is not set up on this machine")
         started = time.monotonic()
+        if cfg.approvals == "auto" and started < self._inbox_only_until:
+            # Each request counts against the plan's monthly number, and the last one notified nobody.
+            return _Asked("unavailable", INBOX_ONLY, code="inbox_only")
         hook_timeout = self.host.hook_timeout()
         budget = (hook_timeout - 5.0) if hook_timeout > 0 else 600.0
         if budget < 5.0:
-            return "unavailable", "Hermes's hook timeout is too short to wait for an answer"
+            return _Asked("unavailable", "Hermes's hook timeout is too short to wait for an answer")
+        if not self._can_redeem(client):
+            # No approval is asked for that could not be used: an approval that is not redeemed never
+            # lets a call run.
+            return _Asked("unavailable", "this LumoAuth deployment cannot bind an approval to one call. Hermes's "
+                                         "own approval prompt still works when `approvals` is `host` or `auto`")
+        digest = call.digest()
+        if digest is None:
+            return _Asked("blocked", call.problem or "the call has no digest", code="unbindable")
+        details = authorization_details(cls.capability, digest)
+        problem = details_problem(details)
+        if problem:
+            return _Asked("blocked", problem, code="capability_too_long")
         deadline = started + budget
         task = f"{HOST}-{tool_call_id or secrets.token_hex(8)}"[:128]
         meta: dict[str, Any] = {"kind": "tool_call", "host": HOST, "tool": (cls.raw_name or cls.tool)[:200]}
@@ -493,39 +564,134 @@ class Guard:
                      "args": list(text.arg_lines) if with_args else [], "arguments_sha256": sha})
         # How long a person may answer: as long as this call keeps polling (SPEC §7.5).
         expires_in = int(min(max(budget, MIN_APPROVAL_SECONDS), MAX_APPROVAL_SECONDS))
+        # No on_behalf_of: the request names nobody, and LumoAuth asks the agent's own owner (SPEC §7.5).
         body = {"task_id": task, "reason": approval_text.cut(description, 480), "impact": text.impact,
-                "on_behalf_of": cfg.owner_user_id, "expires_in": expires_in, "meta": meta}
+                "expires_in": expires_in, "meta": meta, "authorization_details": details}
         try:
             response = client.request_approval(body, timeout=min(10.0, budget))
         except LumoAuthError as exc:
-            return "unavailable", f"LumoAuth could not send the request ({exc})"
+            return _Asked("unavailable", f"LumoAuth could not send the request ({exc})")
         try:
             answer = response.json()
         except ValueError:
             answer = {}
         answer = answer if isinstance(answer, dict) else {}
+        # 202, 428 and 403 delegation_not_permitted belong to a request that names a user. They do not come
+        # for this form; reading them costs nothing.
         if response.status_code == 202:
-            return "unavailable", "the owner has no LumoAuth app enrolled (LumoAuth sent an e-mail instead)"
+            return _Asked("unavailable", "the owner has no LumoAuth app enrolled (LumoAuth sent an e-mail instead)")
         if response.status_code == 428:
-            return "unavailable", "the owner has no LumoAuth app enrolled"
-        if response.status_code == 403:
-            return "unavailable", f"LumoAuth does not allow it ({answer.get('error') or 'forbidden'})"
+            return _Asked("unavailable", "the owner has no LumoAuth app enrolled")
+        code = error_code(answer.get("error"))
         if response.status_code != 201 or not isinstance(answer.get("approval_token"), str):
-            return "unavailable", f"LumoAuth answered HTTP {response.status_code}"
+            # No person was asked on this channel: the agent has no owner, the owner cannot answer, or a limit
+            # of the plan, of the organization or of the agent refuses the request.
+            sentence = CREATE_REFUSALS.get(code or "")
+            if sentence:
+                return self._approval_refused(code or "", sentence)
+            if response.status_code == 403:
+                return _Asked("unavailable", f"LumoAuth does not allow it ({code or 'forbidden'})")
+            return _Asked("unavailable", f"LumoAuth answered HTTP {response.status_code}"
+                                         + (f" ({code})" if code else ""))
         token = answer["approval_token"]
-        where = delivery_text(answer.get("delivery"))
+        delivery = answer.get("delivery")
+        where = delivery_text(delivery)
+        url = answer.get("approval_url")
+        url = url[:500] if isinstance(url, str) and is_allowed_url(url) and url.isprintable() else ""
+        if inbox_only(delivery) and cfg.approvals == "auto":
+            # Nobody was notified, so Hermes asks for this call, and for the calls of the next hour. The
+            # request is left to expire. Nothing redeems it, so an answer to it lets nothing run.
+            self._inbox_only_until = time.monotonic() + INBOX_ONLY_SECONDS
+            self._note_approval_problem("inbox_only", f"{INBOX_ONLY}. Hermes's own prompt asks instead, and "
+                                                      "LumoAuth is not asked again for one hour.", logging.INFO)
+            return _Asked("unavailable", INBOX_ONLY, code="inbox_only")
+        self._approval_problem = None
         expires_at = _parse_time(answer.get("expires_at"))
         if expires_at is not None:
             deadline = min(deadline, time.monotonic() + max(0.0, expires_at - time.time()))
-        logger.info("LumoAuth Guard: waiting for approval in %s (%s)", where, cls.capability)
+        answers_at = f" The owner answers at {url}" if url else ""
+        if inbox_only(delivery):
+            logger.warning("LumoAuth Guard: waiting for approval in %s (%s). %s.%s", where, cls.capability,
+                           INBOX_ONLY, answers_at)
+        else:
+            logger.info("LumoAuth Guard: waiting for approval in %s (%s).%s", where, cls.capability, answers_at)
         self.waiting[task] = {"tool": (cls.raw_name or cls.tool)[:200], "capability": cls.capability,
-                              "where": where, "since": iso()}
+                              "where": where, "since": iso(), "url": url}
         self.write_status()
         try:
-            return self._poll_approval(client, token, deadline, where)
+            result, where = self._poll_approval(client, token, deadline, where)
         finally:
             self.waiting.pop(task, None)
             self.write_status()
+        if result != "approved":
+            return _Asked(result, where)
+        # Hermes stops waiting for the hook at its timeout, and then blocks the call itself.
+        latest = started + hook_timeout - 1.0 if hook_timeout > 0 else None
+        return self._release(client, cls, call, token, digest, where, latest)
+
+    def _release(self, client: AgentClient, cls: Classification, call: BoundCall, token: str, digest: str,
+                 where: str, latest: float | None) -> _Asked:
+        """After a person approved: let the call run only when it is still the approved call and LumoAuth
+        released the approval for it (SPEC §11.7). There is no setting that skips this step."""
+        if not call.unchanged(digest):
+            logger.warning("LumoAuth Guard: the call to %s changed after the owner was asked. It does not run.",
+                           call.name[:100])
+            return _Asked("blocked", where, code="call_changed")
+        timeout = REDEEM_TIMEOUT if latest is None else min(REDEEM_TIMEOUT, max(1.0, latest - time.monotonic()))
+        redeemed = redeem_approved_call(client, token, digest, timeout=timeout)
+        if not redeemed.ok:
+            logger.warning("LumoAuth Guard: LumoAuth did not release the approval for %s (%s). The call does not run.",
+                           cls.capability, redeemed.code)
+            if redeemed.unsupported:
+                self._note_cannot_redeem()
+            return _Asked("blocked", where, code="call_changed", redeemed=redeemed)
+        # The arguments are the host's own object: compare once more, as late as the hook can.
+        if not call.unchanged(digest):
+            logger.warning("LumoAuth Guard: the call to %s changed after the owner was asked. It does not run.",
+                           call.name[:100])
+            return _Asked("blocked", where, code="call_changed")
+        return _Asked("approved", where)
+
+    def _approval_refused(self, code: str, sentence: str) -> _Asked:
+        """LumoAuth did not take the approval request, for a reason that the person who runs the plugin can act on."""
+        self._note_approval_problem(code, sentence, logging.WARNING)
+        return _Asked("unavailable", sentence, code=code)
+
+    def _note_approval_problem(self, code: str, text: str, level: int) -> None:
+        """Keep the last approval problem for ``status`` and ``doctor``, and write it to the log."""
+        self._approval_problem = {"code": code, "text": text, "at": iso()}
+        logger.log(level, "LumoAuth Guard: no approval through LumoAuth (%s): %s", code, text)
+        self.write_status()
+
+    def _note_cannot_redeem(self) -> None:
+        """LumoAuth answered that it does not know the redeem request: say so once, and keep it for status."""
+        since = self._cannot_redeem[1] if self._cannot_redeem is not None else iso()
+        self._cannot_redeem = (time.monotonic(), since)
+        if not self._cannot_redeem_logged:
+            self._cannot_redeem_logged = True
+            logger.warning("LumoAuth Guard: %s", binding.CANNOT_BIND)
+        self.write_status()
+
+    def _can_redeem(self, client: AgentClient) -> bool:
+        """False while LumoAuth is known not to have the redeem request.
+
+        After ``REDEEM_RETRY_SECONDS`` the Guard asks LumoAuth again, with a redeem request for an approval
+        token that does not exist. It redeems nothing; the form of the answer shows whether LumoAuth knows
+        the request now.
+        """
+        state = self._cannot_redeem
+        if state is None:
+            return True
+        if time.monotonic() - state[0] < REDEEM_RETRY_SECONDS:
+            return False
+        probe = redeem_approved_call(client, secrets.token_urlsafe(32), secrets.token_hex(32), timeout=REDEEM_TIMEOUT)
+        if probe.route_known:
+            self._cannot_redeem = None
+            logger.info("LumoAuth Guard: LumoAuth can bind an approval to one call again.")
+            self.write_status()
+            return True
+        self._cannot_redeem = (time.monotonic(), state[1])
+        return False
 
     def _poll_approval(self, client: AgentClient, token: str, deadline: float, where: str) -> tuple[str, str]:
         while True:
@@ -713,7 +879,7 @@ class Guard:
 
     def _block_message(self, decision: Decision, cfg: GuardConfig | None, cls: Classification,
                        hard: hard_rules.HardRule, problem: str | None, *, outcome: str = "",
-                       detail: str = "") -> str:
+                       detail: str = "", redeemed: Redeemed | None = None) -> str:
         reason = decision.reason
         if reason == "locked":
             return f"{PREFIX} Locked by the owner: run `hermes lumoauth unlock`."
@@ -735,13 +901,31 @@ class Guard:
         why = REASONS.get(reason, reason)
         if reason == "hard_rule_approve" and hard.describe:
             why = f"{why}: {hard.describe}"
+        if outcome in ("unbindable", "capability_too_long"):
+            # SPEC §11.7: a LumoAuth approval is for one exact call, so a call without a digest is not asked.
+            return (f"{PREFIX} {why}. It needs a LumoAuth approval, and LumoAuth cannot approve this call: "
+                    f"{detail}. Nobody was asked, and the call does not run.{hint}")
         asked = f" (asked in {detail})" if detail else ""
+        if outcome == "call_changed" and redeemed is None:
+            return (f"{PREFIX} {binding.CALL_CHANGED}: the arguments changed after the owner was "
+                    f"asked{asked}. The call does not run.")
+        if outcome == "call_changed" and redeemed is not None and redeemed.unsupported:
+            after = ("The Guard now asks in Hermes's own approval prompt." if cfg is not None
+                     and cfg.approvals == "auto" else
+                     "Calls that need a LumoAuth approval are blocked. Hermes's own approval prompt still works "
+                     "when `approvals` is `host` or `auto`.")
+            return (f"{PREFIX} {why}. The owner approved it{asked}, but this LumoAuth deployment cannot bind an "
+                    f"approval to one call, so the call does not run. {after}")
+        if outcome == "call_changed" and redeemed is not None:
+            return (f"{PREFIX} {why}. The owner approved it{asked}, but LumoAuth did not release the approval "
+                    f"for this call ({redeemed.explain()}). The call does not run.{hint}")
         if outcome == "refused":
             return f"{PREFIX} {why}, and the owner refused it{asked}.{hint}"
         if outcome == "expired":
             return f"{PREFIX} {why}, and the owner did not answer in time{asked}.{hint}"
         if outcome == "push_unavailable":
-            return f"{PREFIX} {why}, and approval in the LumoAuth app is not possible: {detail}.{hint}"
+            end = "" if detail.endswith(".") else "."
+            return f"{PREFIX} {why}, and approval through LumoAuth is not possible: {detail}{end}{hint}"
         if outcome == "host_off":
             return (f"{PREFIX} {why}. It needs a person's approval, but Hermes would allow it without asking "
                     f"({detail}), so the Guard blocks it.{hint}")
@@ -761,6 +945,20 @@ class _Link:
     hook_name: str
     hook_sha: str
     predecision: tuple[str, str, str] | None
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """How a LumoAuth approval request ended (``Guard._push_approval``)."""
+
+    #: approved / refused / expired / unavailable / blocked
+    result: str
+    #: Where the person was asked, or why nobody was.
+    detail: str = ""
+    #: For ``blocked``: the reason code (``unbindable``, ``capability_too_long``, ``call_changed``).
+    code: str = ""
+    #: For ``blocked`` after an approval that LumoAuth did not release: LumoAuth's answer.
+    redeemed: Redeemed | None = None
 
 
 def _default_decision_config():
