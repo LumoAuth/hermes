@@ -73,6 +73,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: hermes
+      # One test compares the vendored contract with it, and no test may skip here.
+      - name: Check out the contract
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: lumoauth/agent-guard
+          path: agent-guard
       - name: Check out Hermes Agent ${{ matrix.hermes }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
