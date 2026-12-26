@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 — 2026-12-26
+
 - **Security:** protected files are recognised in more forms of a path. The Guard now checks each path in every
   form in which Hermes or a program can open it. This covers links, `file:` addresses, `~name`, the links in
   `/proc`, wildcards, Windows paths and the folder in which the session's shell is. It also covers a search of
