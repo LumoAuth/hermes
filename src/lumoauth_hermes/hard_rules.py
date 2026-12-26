@@ -7,10 +7,11 @@ scan (§5.3) is a tripwire, not a sandbox.
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .classify import Classification, workdir_for
@@ -20,8 +21,13 @@ from .paths import (
     CLASS_TEXT,
     COLUMNS,
     DENY,
+    GUARD,
+    HOST_CONFIG,
+    SECRET_FILE,
+    SECRETS,
     PathRules,
     expand_variables,
+    is_process_secret,
     is_secret_file_name,
     path_rules,
     resolve_path,
@@ -29,6 +35,9 @@ from .paths import (
 
 COMMAND = "command"
 TOOL = "tool"
+TREE = "tree"
+LIMIT = "limit"
+LIMIT_TEXT = "the call holds more than the Guard can check"
 
 _MAX_TOKENS = 20000
 _MAX_PATH_TOKENS = 4000
@@ -37,7 +46,7 @@ _MAX_PATH_TOKENS = 4000
 @dataclass(frozen=True)
 class HardRule:
     rule: str | None = None  # "deny", "approve" or None
-    cls: str | None = None  # a path class, "command" or "tool"
+    cls: str | None = None  # a path class, "command", "tool", "tree" or "limit"
     detail: str = ""
 
     @property
@@ -62,7 +71,8 @@ def strictest(results: Iterable[HardRule]) -> HardRule:
 # ── Shell text ───────────────────────────────────────────────────────────────
 
 _TOKEN_SPLIT = re.compile(r"[\s;|&<>()'\"`=]+")
-_TILDE = re.compile(r"(^|[\s;|&<>()'\"`=:,\[{])~(?=[/\s;|&<>()'\"`,\]}]|$)")
+# `~name/` counts as the owner's home too, whatever the name is (SPEC §4.4).
+_TILDE = re.compile(r"(^|[\s;|&<>()'\"`=:,\[{])~(?:(?=[/\\\s;|&<>()'\"`,\]}]|$)|[A-Za-z0-9._+-]+(?=[/\\]))")
 
 
 def expand_shell_text(text: str, env: Env) -> str:
@@ -72,7 +82,7 @@ def expand_shell_text(text: str, env: Env) -> str:
 
 
 def _path_like(token: str, env: Env) -> bool:
-    if "/" in token or token.startswith("~") or token.startswith("."):
+    if "/" in token or token.startswith(("~", ".")) or (env.windows and "\\" in token):
         return True
     return is_secret_file_name(posixpath.basename(token), env.case_insensitive)
 
@@ -81,6 +91,13 @@ def _path_results(forms: Iterable[str], rules: PathRules, column: str) -> Iterat
     for form in forms:
         cls = rules.classify(form)
         if cls is None:
+            # A wildcard that can match a protected path: a person looks at it.
+            reached = rules.reaches(form, below=False)
+            if reached is not None:
+                yield HardRule(APPROVE, TREE, f"can match {CLASS_TEXT[reached]} ({form})")
+            continue
+        if column == "shell" and cls == SECRET_FILE and is_process_secret(form):
+            yield HardRule(APPROVE, COMMAND, "reads a process's environment or open files")
             continue
         rule = COLUMNS[column][cls]
         if rule is not None:
@@ -118,7 +135,7 @@ _ENV_SET = re.compile(
     rf"|\b(?:putenv|setdefault|setenv|SetEnvironmentVariable)\s*\(\s*['\"](?:{_VARS})['\"]"
     rf"|['\"](?:{_VARS})['\"]\s*:"
 )
-_PROC_ENVIRON = re.compile(r"/proc/[^/\s'\"]+/environ")
+_PROC_ENVIRON = re.compile(r"/proc/[^/\s'\"]+/(?:task/[^/\s'\"]+/)?(?:environ|fd/)")
 _PIPE_TO_SHELL = re.compile(
     r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\S+=\S*\s+)*)?(?:\S*/)?"
     r"(?:sh|bash|zsh|dash|ksh|fish|python[0-9.]*|node|perl|ruby|php|pwsh)(?![\w.-])"
@@ -127,12 +144,13 @@ _DECODE = re.compile(r"\bbase64\s+(?:-\w+\s+)*(?:-\w*[dD]\w*|--decode)\b|\bxxd\s
 _RUN_WORD = re.compile(r"\b(?:sh|bash|eval|exec)\b")
 
 
-def _simple_commands(text: str) -> list[list[str]]:
+def _simple_commands(text: str) -> tuple[list[list[str]], bool]:
+    """The simple commands of a text, and whether that is all of them."""
     commands: list[list[str]] = []
     current: list[str] = []
     for index, match in enumerate(_LEX.finditer(text)):
-        if index > _MAX_TOKENS:
-            break
+        if index >= 2 * _MAX_TOKENS:
+            return commands, False
         word = match.group(0)
         if word in _SEPARATORS:
             if current:
@@ -142,7 +160,7 @@ def _simple_commands(text: str) -> list[list[str]]:
             current.append(word)
     if current:
         commands.append(current)
-    return commands
+    return commands, True
 
 
 def _base(word: str) -> str:
@@ -208,10 +226,34 @@ def _names_package(args: list[str], packages: Iterable[str]) -> str | None:
     return None
 
 
+_SHORT_RECURSIVE = re.compile(r"-[A-Za-z]*[rRa]")
+_ALWAYS_TREE = frozenset({"mv", "shred", "tar", "zip", "7z", "rsync", "rg", "ag", "ack"})
+_INTO_LAST = frozenset({"mv", "cp", "scp", "rsync"})
+_RECURSIVE_TREE = frozenset({"rm", "cp", "scp", "chmod", "chown", "chgrp", "grep", "egrep", "fgrep", "zgrep"})
+_FIND_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-x", "-X", "--exec", "--exec-batch"})
+
+
+def _works_on_tree(program: str, args: list[str]) -> bool:
+    """SPEC §5.4: whether a command reads, copies, moves or deletes everything below its paths."""
+    if program in _ALWAYS_TREE:
+        return True
+    if program in ("find", "fd"):
+        return any(arg in _FIND_ACTIONS for arg in args)
+    return program in _RECURSIVE_TREE and any(
+        _SHORT_RECURSIVE.match(arg) or arg in ("--recursive", "--archive") for arg in args)
+
+
+def _tree_results(paths: Iterable[str], rules: PathRules) -> Iterator[HardRule]:
+    for path in paths:
+        reached = rules.reaches(path, below=True)
+        if reached is not None:
+            yield HardRule(APPROVE, TREE, f"works on a folder that holds {CLASS_TEXT[reached]} ({path})")
+
+
 def command_patterns(text: str, tainted: bool) -> list[HardRule]:
     """SPEC §5.3 command patterns, on the expanded text."""
     results: list[HardRule] = []
-    commands = _simple_commands(text)
+    commands, _complete = _simple_commands(text)
     programs: list[tuple[str, list[str]]] = [_program(words) for words in commands]
     for program, args in programs:
         if not program:
@@ -264,7 +306,7 @@ def command_patterns(text: str, tainted: bool) -> list[HardRule]:
     if names_host and any(p == "kill" for p, _ in programs):
         results.append(HardRule(DENY, COMMAND, "stops the agent host's process"))
     if _PROC_ENVIRON.search(text):
-        results.append(HardRule(APPROVE, COMMAND, "reads another process's environment"))
+        results.append(HardRule(APPROVE, COMMAND, "reads a process's environment or open files"))
     if tainted:
         if _PIPE_TO_SHELL.search(text):
             results.append(HardRule(APPROVE, COMMAND, "pipes text into a shell or interpreter after untrusted input"))
@@ -281,51 +323,56 @@ def scan_command(text: str, env: Env, cwd: str, tainted: bool, rules: PathRules)
     expanded = expand_shell_text(text, env)
     checked = 0
     for index, token in enumerate(_TOKEN_SPLIT.split(expanded)):
-        if index > _MAX_TOKENS or checked > _MAX_PATH_TOKENS:
+        if index >= _MAX_TOKENS or checked >= _MAX_PATH_TOKENS:
+            results.append(HardRule(APPROVE, LIMIT, LIMIT_TEXT))
             break
         if not token or not _path_like(token, env):
             continue
         checked += 1
         results.extend(_path_results(resolve_path(token, env, cwd), rules, "shell"))
+    # On Windows a path in code can have `\\` twice for each separator.
+    searched = re.sub(r"[\\/]+", "/", expanded) if env.windows else expanded
     for cls, regex in rules.substring_roots:
-        found = regex.search(expanded)
+        found = regex.search(searched)
         if found:
             results.append(HardRule(DENY, cls, f"{CLASS_TEXT[cls]} ({found.group(0)})"))
     results.extend(command_patterns(expanded, tainted))
+    commands, complete = _simple_commands(expanded)
+    if not complete:
+        results.append(HardRule(APPROVE, LIMIT, LIMIT_TEXT))
+    for program, args in map(_program, commands):
+        if not _works_on_tree(program, args):
+            continue
+        operands = [arg for arg in args if not arg.startswith("-")]
+        if program in _INTO_LAST and len(operands) > 1:
+            operands.pop()  # the last operand of a copy or a move is the folder that gets the files
+        for operand in operands:
+            results.extend(_tree_results(resolve_path(operand, env, cwd), rules))
     return results
 
 
-# ── Arguments of tools without catalog rules (MCP and plugin tools) ─────────
-
-_MAX_ARG_PATHS = 200
-
-
-def _walk_strings(value: Any, depth: int = 0) -> Iterator[str]:
-    if depth > 64:
-        return
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _walk_strings(item, depth + 1)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            yield from _walk_strings(item, depth + 1)
+def _exists(directory: str, name: str) -> bool:
+    try:
+        return os.path.lexists(os.path.join(directory, name))
+    except ValueError:  # a NUL character: no file has this name
+        return False
 
 
-def argument_paths(args: dict[str, Any], env: Env) -> list[str]:
-    """SPEC §4.4: for MCP and uncatalogued tools, every string value (any depth, at most 200
-    values) that starts with ``/`` or ``~/``, or is exactly ``~``, is a path."""
-    forms: list[str] = []
-    for count, value in enumerate(_walk_strings(args)):
-        if count >= _MAX_ARG_PATHS:
-            break
-        if not (value.startswith("/") or value.startswith("~/") or value == "~"):
-            continue
-        for form in resolve_path(value, env):
-            if form not in forms:
-                forms.append(form)
-    return forms
+def _other_results(texts: Iterable[str], rules: PathRules, env: Env, column: str) -> Iterator[HardRule]:
+    """SPEC §4.4: a text that does not look like a path counts when it names a protected one below the
+    working directory."""
+    lexical = replace(env, resolve_symlinks=False)
+    # In a working directory that is protected itself, every such text would be below a protected path.
+    here = rules.classify(env.cwd)
+    found: dict[str, bool] = {}
+    for text in texts:
+        first = re.split(r"[\\/]", text.strip(), maxsplit=1)[0]
+        if env.resolve_symlinks and first not in found:
+            # Only when the first part exists can the real path differ.
+            found[first] = first != "" and any(_exists(directory, first) for directory in (env.cwd, *env.other_cwds))
+        for result in _path_results(resolve_path(text, env if found.get(first) else lexical), rules, column):
+            if result.cls in (GUARD, HOST_CONFIG, SECRETS) and result.cls != here:
+                yield result
 
 
 # ── Entry point ─────────────────────────────────────────────────────────────
@@ -353,14 +400,12 @@ def evaluate(
     else:
         column = "write"
     results.extend(_path_results(classification.path_forms, rules, column))
-    if not classification.catalogued:
-        # SPEC §4.4: an MCP or plugin tool has no pathArgs, so path-shaped values are checked.
-        results.extend(_path_results(argument_paths(args, env), rules, "read" if classification.risk == "read"
-                                     else "write"))
-    if classification.command_args:
+    results.extend(_other_results(classification.other_texts, rules, env, column))
+    results.extend(_tree_results(classification.tree_paths, rules))
+    if classification.incomplete:
+        results.append(HardRule(APPROVE, LIMIT, LIMIT_TEXT))
+    if classification.command_texts:
         cwd = workdir_for(classification, args, env)
-        for name in classification.command_args:
-            value = args.get(name)
-            if isinstance(value, str) and value.strip():
-                results.extend(scan_command(value, env, cwd, tainted, rules))
+        for text in classification.command_texts:
+            results.extend(scan_command(text, env, cwd, tainted, rules))
     return strictest(results)

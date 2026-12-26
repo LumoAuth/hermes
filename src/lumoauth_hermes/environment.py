@@ -9,8 +9,18 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+
+# The variables that Windows programs expand, below the home directory.
+_WINDOWS_VARIABLES = (("USERPROFILE", ""), ("HOMEPATH", ""), ("APPDATA", "/AppData/Roaming"),
+                      ("LOCALAPPDATA", "/AppData/Local"))
+
+
+def _slashed(path: str) -> str:
+    """A Windows path written with ``/``, without one at the end."""
+    path = path.replace("\\", "/")
+    return path[:1] + path[1:].rstrip("/")
 
 
 @dataclass(frozen=True)
@@ -28,6 +38,21 @@ class Env:
     resolve_symlinks: bool = True
     #: Extra variables that path expansion replaces (``$XDG_CONFIG_HOME`` ...), as pairs.
     variables: tuple[tuple[str, str], ...] = ()
+    #: Paths are Windows paths: drive letters, ``\\``, network shares, short names (SPEC §4.4).
+    windows: bool = False
+    #: Other directories from which Hermes may read a relative path: the configured one, when a shell
+    #: command of the session changed the directory.
+    other_cwds: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.windows:
+            return
+        # The rules compare paths that are written with `/`.
+        for name in ("home", "hermes_home", "guard_home", "cwd", "hermes_root"):
+            object.__setattr__(self, name, _slashed(getattr(self, name)))
+        for name in ("plugin_dirs", "other_cwds"):
+            object.__setattr__(self, name, tuple(_slashed(d) for d in getattr(self, name)))
+        object.__setattr__(self, "variables", tuple((name, _slashed(value)) for name, value in self.variables))
 
     @property
     def hermes_homes(self) -> tuple[str, ...]:
@@ -42,6 +67,9 @@ class Env:
         for name, value in self.variables:
             if value:
                 values.setdefault(name, value)
+        if self.windows:
+            for name, below in _WINDOWS_VARIABLES:
+                values.setdefault(name, self.home + below)
         return values
 
 
@@ -116,4 +144,33 @@ def current_env() -> Env:
         case_insensitive=sys.platform in ("darwin", "win32"),
         resolve_symlinks=True,
         variables=tuple(variables),
+        windows=sys.platform == "win32",
     )
+
+
+def session_env(env: Env, task_id: str) -> Env:
+    """``env`` for one call: Hermes reads a relative path from the directory in which the session's shell is.
+
+    ``cd`` in one terminal call moves that directory for the file tools too.
+    """
+    try:
+        from tools.file_tools_paths import (  # type: ignore[import-not-found]
+            _authoritative_workspace_root as workspace_root,
+        )
+    except ImportError:
+        try:
+            from tools.file_tools import (  # type: ignore[import-not-found]
+                _authoritative_workspace_root as workspace_root,
+            )
+        except ImportError:
+            return env
+    try:
+        cwd = workspace_root(task_id or "default")
+    except Exception:
+        return env
+    cwd = str(cwd) if cwd else ""
+    if cwd == "~" or cwd.startswith("~/"):
+        cwd = env.home + cwd[1:]
+    if not os.path.isabs(cwd) or cwd == env.cwd:
+        return env
+    return replace(env, cwd=cwd, other_cwds=tuple(dict.fromkeys((env.cwd, *env.other_cwds))))

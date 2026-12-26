@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Security:** protected files are recognised in more forms of a path. The Guard now checks each path in every
+  form in which Hermes or a program can open it. This covers links, `file:` addresses, `~name`, the links in
+  `/proc`, wildcards, Windows paths and the folder in which the session's shell is. It also covers a search of
+  several folders and every form of a patch header that Hermes reads. Update the plugin to get these rules.
+- **Security:** the video address of `video_analyze` and the output file of `text_to_speech` are now checked as
+  paths, because Hermes opens local files there.
+- **Security:** a call with more arguments or a longer command than the Guard can read now asks a person. Before,
+  the Guard did not check the rest.
+- **Security:** after an approval through LumoAuth, the Guard checks the call once more before it runs. A lock, a
+  suspended agent or a rule that applies only now stops the call, and the approval is not used.
+- **Changed:** a search, copy, move or deletion of a folder that holds a credential store asks first. Examples are
+  your home directory and `/`. Searches inside a project do not ask.
+- **Changed:** writing to files from which a coding agent, an editor or Git runs code later asks first. Examples
+  are `.claude/settings.json`, `.mcp.json`, `.vscode/tasks.json` and `.git/hooks`. A shell command that names one
+  of them asks too.
+- **Changed:** reading the environment or the open files of a process in `/proc` asks first, with file tools too.
+- **Changed:** an approval request says how many arguments it does not show, and shows first who gets something,
+  how much and where. It never hides a value that a shell would run. `author`, `keywords` and an argument named
+  `key` are no longer hidden. Of a long `key` value the first 16 characters are shown.
+- **Fixed:** hiding secret values in a very long argument no longer takes a long time.
 - **Changed:** LumoAuth approvals now work on every LumoAuth plan, and the agent needs no switch for them. The
   approval request no longer names a user (`on_behalf_of`), so LumoAuth asks the agent's own owner. Before, the
   Guard used a LumoAuth approval only when the agent had the **Can act on behalf of users** switch. With

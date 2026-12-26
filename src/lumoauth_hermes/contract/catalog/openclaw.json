@@ -217,7 +217,10 @@
     {
       "name": "sessions_create",
       "capability": "sessions:manage",
-      "risk": "write"
+      "risk": "write",
+      "pathArgs": [
+        "cwd"
+      ]
     },
     {
       "name": "sessions_list",
@@ -269,12 +272,24 @@
     {
       "name": "message",
       "capability": "messages:send",
-      "risk": "external"
+      "risk": "external",
+      "pathArgs": [
+        "media",
+        "mediaUrl",
+        "mediaUrls",
+        "path",
+        "filePath",
+        "fileUrl",
+        "attachments"
+      ]
     },
     {
       "name": "sessions_spawn",
       "capability": "agents:spawn",
-      "risk": "execute"
+      "risk": "execute",
+      "pathArgs": [
+        "cwd"
+      ]
     },
     {
       "name": "subagents",
@@ -314,7 +329,10 @@
     {
       "name": "suggest_task",
       "capability": "goals:write",
-      "risk": "write"
+      "risk": "write",
+      "pathArgs": [
+        "cwd"
+      ]
     },
     {
       "name": "dismiss_task",
@@ -392,6 +410,7 @@
       "ingestsUntrusted": true,
       "pathArgs": [
         "path",
+        "paths",
         "image"
       ]
     },
@@ -407,6 +426,8 @@
       "risk": "read",
       "ingestsUntrusted": true,
       "pathArgs": [
+        "pdf",
+        "pdfs",
         "path",
         "file"
       ]
@@ -415,19 +436,35 @@
       "name": "image_generate",
       "capability": "media:generate",
       "risk": "write",
-      "publicResult": true
+      "publicResult": true,
+      "pathArgs": [
+        "image",
+        "images"
+      ]
     },
     {
       "name": "music_generate",
       "capability": "media:generate",
       "risk": "write",
-      "publicResult": true
+      "publicResult": true,
+      "pathArgs": [
+        "image",
+        "images"
+      ]
     },
     {
       "name": "video_generate",
       "capability": "media:generate",
       "risk": "write",
-      "publicResult": true
+      "publicResult": true,
+      "pathArgs": [
+        "image",
+        "images",
+        "video",
+        "videos",
+        "audioRef",
+        "audioRefs"
+      ]
     },
     {
       "name": "tts",

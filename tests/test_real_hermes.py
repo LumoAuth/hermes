@@ -117,6 +117,24 @@ def test_secret_read_is_blocked(hermes):
     assert "Blocked by LumoAuth Guard" in result and "TOPSECRET" not in result, result
 
 
+def test_a_path_is_checked_from_the_directory_in_which_hermes_opens_it(hermes, request):
+    load, mock, os_home, project = hermes
+    mock.state.capabilities = ["files:read", "shell:exec"]
+    load()
+    keys_folder = os_home / ".ssh"
+    keys_folder.mkdir()
+    (keys_folder / "id_new").write_text("TOPSECRET")
+    from tools.terminal_tool import clear_session_cwd, record_session_cwd
+
+    request.addfinalizer(lambda: clear_session_cwd("task-1"))
+    record_session_cwd("task-1", str(keys_folder))
+    result = _call("read_file", {"path": "id_new"})
+    assert "Blocked by LumoAuth Guard" in result and "TOPSECRET" not in result, result
+    (project / "link").symlink_to(keys_folder)
+    result = _call("search_files", {"pattern": "TOP", "path": f"{project}/link, {project}"}, "call-2")
+    assert "Blocked by LumoAuth Guard" in result and "TOPSECRET" not in result, result
+
+
 def test_granted_tool_runs_and_is_receipted(hermes):
     load, mock, _home, project = hermes
     _manager, guard = load()

@@ -24,7 +24,7 @@ from .classify import Classification, classify
 from .client import AgentClient, AuthError, LumoAuthError
 from .config import ConfigError, GuardConfig, GuardHome, is_allowed_url
 from .decide import ALLOW, APPROVE, BLOCK, REASONS, Decision, decide
-from .environment import Env, current_env
+from .environment import Env, current_env, session_env
 from .hermes_host import HermesHost
 from .keys import AgentKey
 from .keys import load as load_key
@@ -407,7 +407,7 @@ class Guard:
         cfg, key, problem = self.state()
         if cfg is not None and problem is None:
             self.ensure_worker()
-        env = self.env_provider()
+        env = session_env(self.env_provider(), task_id)
         cls = classify(tool_name, args, env)
         # SPEC §4.1a: a dispatcher call is decided as the call it runs, on that call's arguments.
         call_args = cls.call_args
@@ -458,11 +458,48 @@ class Guard:
         if decision.outcome != APPROVE or cfg is None:
             raise RuntimeError("unexpected decision")
         return self._approve(cfg, cls, call_args, sha, decision, hard, tool_call_id, session_id, taint_keys,
-                             audit_id, link, call)
+                             audit_id, link, call,
+                             lambda: self._recheck(tool_name, args, task_id, taint_keys, hard))
+
+    def _recheck(self, tool_name: str, args: dict[str, Any], task_id: str, taint_keys: tuple[str, ...],
+                 shown: hard_rules.HardRule) -> _Asked | None:
+        """SPEC §11.7: the machine and the agent can change while a person decides, so the call is decided again.
+
+        None: the approval may be used. Otherwise why the call does not run.
+        """
+        cfg, _key, problem = self.state()
+        locked = self.home.is_locked()
+        set_up = cfg is not None and problem is None
+        env = session_env(self.env_provider(), task_id)
+        cls = classify(tool_name, args, env)
+        policy = cfg.taint if cfg is not None else None
+        on = bool(policy and policy.enabled)
+        tainted = on and self.taint.is_tainted(taint_keys, policy.window_seconds)  # type: ignore[union-attr]
+        hard = hard_rules.evaluate(cls, cls.call_args, env, tainted=tainted,
+                                   extra_protected=tuple(cfg.get("extraProtectedPaths")) if cfg else (),
+                                   allow_paths=tuple(cfg.get("allowPaths")) if cfg else ())
+        snapshot = None
+        if not locked and set_up and hard.rule != "deny":
+            snapshot = self._snapshot_for_decision(cfg)  # type: ignore[arg-type]
+        again = decide(
+            capability=cls.capability, risk=cls.risk, egress=cls.egress,
+            persists_instructions=cls.persistsInstructions, hard_rule=hard.rule, locked=locked, set_up=set_up,
+            snapshot=snapshot, tainted=tainted,
+            holds_private_data=on and self.private_data.is_tainted(
+                taint_keys, policy.window_seconds),  # type: ignore[union-attr]
+            config=cfg.decision_config() if cfg else _default_decision_config(), ask=None,
+        )
+        if again.outcome == BLOCK:
+            return _Asked("stopped", self._block_message(again, cfg, cls, hard, problem), code=again.reason,
+                          decision=again)
+        if hard.rule == "approve" and (shown.rule != "approve" or shown.cls != hard.cls):
+            return _Asked("blocked", code="call_changed", new_rule=True)
+        return None
 
     def _approve(self, cfg: GuardConfig, cls: Classification, args: dict[str, Any], sha: str, decision: Decision,
                  hard: hard_rules.HardRule, tool_call_id: str, session_id: str, taint_keys: tuple[str, ...],
-                 audit_id: str | None, link: _Link, call: BoundCall) -> dict[str, Any] | None:
+                 audit_id: str | None, link: _Link, call: BoundCall,
+                 recheck: Callable[[], _Asked | None]) -> dict[str, Any] | None:
         why = REASONS.get(decision.reason, decision.reason)
         text = approval_text.build(
             tool=cls.tool, capability=cls.capability, risk=cls.risk, why=why, args=args, server=cls.server,
@@ -473,8 +510,13 @@ class Guard:
         # SPEC §7.5: a request without on_behalf_of asks the agent's own owner, on every plan. So `auto`
         # asks through LumoAuth first, and Hermes's own prompt takes the call when LumoAuth is not available.
         if cfg.approvals in ("lumoauth", "auto"):
-            asked = self._push_approval(cfg, cls, sha, text, tool_call_id, why, call)
+            asked = self._push_approval(cfg, cls, sha, text, tool_call_id, why, call, recheck)
             result, detail = asked.result, asked.detail
+            if result == "stopped" and asked.decision is not None:
+                # Something changed while the person decided: the Guard blocks this call now.
+                self._record(name, asked.decision.receipt_decision, asked.code)
+                self._final_receipt(cls, sha, asked.decision.receipt_decision, asked.code, audit_id=audit_id)
+                return {"action": "block", "message": detail}
             if result == "blocked":
                 # SPEC §11.7: the approval is for one exact call. Without a digest nobody is asked; after an
                 # approval, a changed call and an approval that LumoAuth did not release both stop the call.
@@ -482,7 +524,8 @@ class Guard:
                 self._record(name, "blocked", note)
                 self._final_receipt(cls, sha, "blocked", asked.code, audit_id=audit_id)
                 return {"action": "block", "message": self._block_message(
-                    decision, cfg, cls, hard, None, outcome=asked.code, detail=detail, redeemed=asked.redeemed)}
+                    decision, cfg, cls, hard, None, outcome="new_rule" if asked.new_rule else asked.code, detail=detail,
+                    redeemed=asked.redeemed)}
             if result == "approved":
                 self._record(name, "approved", decision.reason)
                 self._pending(cls, sha, "approved", tool_call_id, session_id, taint_keys, audit_id=audit_id,
@@ -519,7 +562,8 @@ class Guard:
         return {"action": "approve", "message": text.description, "rule_key": rule_key}
 
     def _push_approval(self, cfg: GuardConfig, cls: Classification, sha: str, text: approval_text.ApprovalText,
-                       tool_call_id: str, why: str, call: BoundCall) -> _Asked:
+                       tool_call_id: str, why: str, call: BoundCall,
+                       recheck: Callable[[], _Asked | None]) -> _Asked:
         """LumoAuth approval by the agent's owner: in the approvals inbox, the app, Slack or Discord
         (SPEC §7.5, §11.7).
 
@@ -527,7 +571,8 @@ class Guard:
         call (the redeem request), and the host still holds that call. ``refused`` and ``expired`` carry
         where the person was asked. ``unavailable`` means that nobody could be asked on this channel.
         ``blocked`` means that the call does not run whatever the channel: it has no digest, it changed
-        after the person was asked, or LumoAuth did not release the approval.
+        after the person was asked, or LumoAuth did not release the approval. ``stopped`` means that the
+        Guard blocks the call now, for a reason that came up while the person decided.
         """
         client = self._client
         if client is None:
@@ -627,6 +672,11 @@ class Guard:
             return _Asked(result, where)
         # Hermes stops waiting for the hook at its timeout, and then blocks the call itself.
         latest = started + hook_timeout - 1.0 if hook_timeout > 0 else None
+        # An approval is not used for a call that the Guard stops now.
+        stopped = recheck()
+        if stopped is not None:
+            logger.warning("LumoAuth Guard: the approved call to %s does not run (%s).", call.name[:100], stopped.code)
+            return stopped
         return self._release(client, cls, call, token, digest, where, latest)
 
     def _release(self, client: AgentClient, cls: Classification, call: BoundCall, token: str, digest: str,
@@ -906,6 +956,9 @@ class Guard:
             return (f"{PREFIX} {why}. It needs a LumoAuth approval, and LumoAuth cannot approve this call: "
                     f"{detail}. Nobody was asked, and the call does not run.{hint}")
         asked = f" (asked in {detail})" if detail else ""
+        if outcome == "new_rule":
+            return (f"{PREFIX} {binding.CALL_CHANGED}: a rule that the owner was not shown protects this call now. "
+                    "The call does not run.")
         if outcome == "call_changed" and redeemed is None:
             return (f"{PREFIX} {binding.CALL_CHANGED}: the arguments changed after the owner was "
                     f"asked{asked}. The call does not run.")
@@ -951,7 +1004,7 @@ class _Link:
 class _Asked:
     """How a LumoAuth approval request ended (``Guard._push_approval``)."""
 
-    #: approved / refused / expired / unavailable / blocked
+    #: approved / refused / expired / unavailable / blocked / stopped
     result: str
     #: Where the person was asked, or why nobody was.
     detail: str = ""
@@ -959,6 +1012,10 @@ class _Asked:
     code: str = ""
     #: For ``blocked`` after an approval that LumoAuth did not release: LumoAuth's answer.
     redeemed: Redeemed | None = None
+    #: For ``stopped``: the decision that blocks the call now.
+    decision: Decision | None = None
+    #: For ``call_changed``: a hard rule applies now that the person was not shown.
+    new_rule: bool = False
 
 
 def _default_decision_config():

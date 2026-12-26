@@ -34,6 +34,12 @@ def test_mcp_risk(case):
     assert mcp_risk(case["server"], case["tool"]) == (case["risk"], case["ingestsUntrusted"])
 
 
+def arguments_of(case: dict) -> dict:
+    """The arguments of a case; ``fill`` states a list that would be long in the file."""
+    fill = case.get("fill")
+    return case["args"] if fill is None else {fill["argument"]: [fill["value"]] * fill["count"], **case["args"]}
+
+
 _CLASSIFY = [c for c in vectors("classify")["cases"] if c["host"] == "hermes"]
 _DEFAULTS = {"dispatchedBy": None, "ingestsUntrusted": False, "persistsInstructions": False, "egress": False,
              "publicResult": False,
@@ -43,7 +49,7 @@ _DEFAULTS = {"dispatchedBy": None, "ingestsUntrusted": False, "persistsInstructi
 
 @pytest.mark.parametrize("case", _CLASSIFY, ids=lambda c: c["tool"])
 def test_classify(case):
-    got = classify(case["tool"], case["args"], vector_env()).as_dict()
+    got = classify(case["tool"], arguments_of(case), vector_env(case.get("os", "posix"))).as_dict()
     expected = {**_DEFAULTS, **case["expected"]}
     for key, value in expected.items():
         assert got[key] == value, (key, got)
@@ -60,9 +66,9 @@ _HARD = [c for c in vectors("hard-rules")["cases"] if c["host"] == "hermes"]
 
 @pytest.mark.parametrize("case", _HARD, ids=lambda c: c["id"])
 def test_hard_rules(case):
-    env = vector_env()
-    cls = classify(case["tool"], case["args"], env)
-    result = hard_rules.evaluate(cls, case["args"], env, tainted=case.get("tainted", False))
+    env, args = vector_env(case.get("os", "posix")), arguments_of(case)
+    cls = classify(case["tool"], args, env)
+    result = hard_rules.evaluate(cls, args, env, tainted=case.get("tainted", False))
     assert result.rule == case["expected"]["rule"], result
     if case["expected"]["rule"] is not None:
         assert result.cls == case["expected"]["class"], result
@@ -113,7 +119,9 @@ def test_decide_reason_texts_match_the_vectors():
     assert REASONS == _DECIDE["reasons"]
 
 
-@pytest.mark.parametrize("case", vectors("approval-text")["cases"], ids=lambda c: c["id"])
+# Hermes gives the hook no schema of the tool, so the cases with `declared` are for the SDK only (SPEC §6.4).
+@pytest.mark.parametrize("case", [c for c in vectors("approval-text")["cases"] if not c.get("declared")],
+                         ids=lambda c: c["id"])
 def test_approval_text(case):
     c = case["classification"]
     text = approval_text.build(

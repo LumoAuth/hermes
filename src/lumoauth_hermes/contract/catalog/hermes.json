@@ -154,7 +154,10 @@
       "name": "video_analyze",
       "capability": "media:read",
       "risk": "read",
-      "ingestsUntrusted": true
+      "ingestsUntrusted": true,
+      "pathArgs": [
+        "video_url"
+      ]
     },
     {
       "name": "image_generate",
@@ -172,7 +175,10 @@
       "name": "text_to_speech",
       "capability": "media:generate",
       "risk": "write",
-      "publicResult": true
+      "publicResult": true,
+      "pathArgs": [
+        "output_path"
+      ]
     },
     {
       "name": "skills_list",

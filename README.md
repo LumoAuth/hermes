@@ -158,9 +158,10 @@ You still approve the agent in LumoAuth: setup prints the link and waits for you
 
 | Area | What the Guard does |
 |---|---|
-| **Tool calls** | It checks every call that goes through Hermes's tool hook: built-in tools, MCP tools (`mcp__<server>__<tool>`), plugin tools, the tools of `delegate_task` sub-agents and the tool calls that `execute_code` scripts make. For MCP and plugin tools, argument values that start with `/` or `~/` are checked as paths. |
+| **Tool calls** | It checks every call that goes through Hermes's tool hook: built-in tools, MCP tools (`mcp__<server>__<tool>`), plugin tools, the tools of `delegate_task` sub-agents and the tool calls that `execute_code` scripts make. For MCP and plugin tools, argument values that name a file are checked as paths. |
 | **Its own files** | No setting, capability or approval lets the agent read the Guard's key, change Hermes's or the Guard's settings, turn plugins off, update Hermes or run `hermes plugins`, `hermes config` or `hermes lumoauth`. The agent may read Hermes's skills, but writing them as files is blocked. |
-| **Secrets on disk** | Reading or writing `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, browser profiles, Hermes's `.env`, `auth.json` and `mcp-tokens` is blocked. A `.env` or `*.pem` file elsewhere needs a person's approval. |
+| **Secrets on disk** | Reading or writing `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, browser profiles, Hermes's `.env`, `auth.json` and `mcp-tokens` is blocked. A `.env` or `*.pem` file elsewhere needs a person's approval. So does a search, copy or deletion of a folder that holds one of these stores, such as your home directory. |
+| **Persistence** | Writing to shell start-up files and autostart entries needs a person's approval. So does writing to files from which a coding agent, an editor or Git runs code later, such as `.claude/settings.json`, `.mcp.json`, `.vscode/tasks.json` and Git hooks. |
 | **Untrusted content** | After the agent reads a web page, search results, e-mail or chat messages, calls that send data out need approval, even when they are granted. `web_extract` counts as sending data out when the session has also read your files, memory or other private data, because a web address can carry that data. Browsing alone never asks. Writing to memory or skills needs approval too. |
 | **Identity** | The agent signs in with its own key pair (`private_key_jwt`). Its tokens work only with a short-lived key that this Hermes process holds (DPoP). The private key never leaves the machine, and there is no shared secret. |
 | **Kill switch** | When you suspend or delete the agent in LumoAuth, every tool call stops within one minute. `hermes lumoauth lock` stops them at once on this machine. |
@@ -281,7 +282,9 @@ Hermes's prompt offers "once", "session" and "always".
 
 ### What a request shows
 
-Every request shows the tool, the reason, the capability, the risk and up to five arguments.
+Every request shows the tool, the reason, the capability, the risk and at most five lines about the arguments.
+When a call has more arguments, the request shows the most important ones, and the last line says how many are not shown.
+A value that a shell would run, such as `$(…)`, is always shown. An argument named `key` shows its first 16 characters.
 Secret values are hidden: arguments named like passwords, tokens, keys or cookies, the same names inside nested values, and secrets inside a value, such as a `Bearer` token, a password in a URL or `API_KEY=…` in a command.
 
 A prompt in Hermes stays on your machine. An approval request in the approvals inbox, the LumoAuth app, Slack or Discord goes through LumoAuth and carries the same text. To keep argument values out of those requests, set `approvalDetails` to `none`. They then show only the tool, the reason, the capability and the risk.
@@ -389,6 +392,9 @@ The Guard is strong, but it is not a sandbox. Please read these limits.
 
 - **The Guard runs inside Hermes.** An agent that can run any code as your user (`terminal`, `execute_code`) could change files that the Guard does not see it touch. The Guard scans shell commands and code for protected paths and commands, but a scan only finds known patterns: it is not a sandbox. Use the Guard with Hermes's Docker backend (`hermes config set terminal.backend docker`). `doctor` checks this.
 - **Calls that bypass Hermes's tool hook are not seen.** These are subprocesses that an `execute_code` script starts itself, `!cmd` shell escapes typed in the terminal, and tools that another plugin runs directly with `ctx.dispatch_tool`.
+- **A search inside a folder does not find `.env` files.** The Guard asks before a search of your home directory, but not before a search of a project that holds a `.env` file. Add such a file or folder to `extraProtectedPaths`.
+- **An approval in Hermes's own prompt is final.** Hermes runs the call as soon as you allow it. After an approval through LumoAuth, the Guard checks the call once more, so a lock or a suspended agent still stops it.
+- **Windows is tested with paths only.** The rules for Windows paths are tested on Linux, and not on a Windows machine.
 - **Safe mode turns the Guard off.** `hermes --safe-mode` and `HERMES_SAFE_MODE=1` start Hermes without any plugin. The Guard blocks the agent from starting Hermes that way, but a person can.
 - **Other plugins are trusted code.** They run in the same process. A plugin that rewrites a call's arguments (a `modify` answer to `pre_tool_call`) changes them after the Guard has checked them.
 - **New Hermes tools.** A tool that is not in this plugin's catalog counts as an unknown tool (`tool:<name>`, risk `execute`): it asks a person until you grant it.
@@ -408,7 +414,7 @@ The Guard is strong, but it is not a sandbox. Please read these limits.
 | "the account of the agent's owner cannot answer in LumoAuth" | The account is deactivated, blocked or deleted. Set another owner on the agent's page. |
 | "your organization used this month's approval requests of its plan" | Approvals in Hermes still work: set `approvals` to `auto` or `host`. The count starts again next month, and a paid plan has no monthly limit. |
 | "too many approval requests of this agent still wait for an answer" | Answer the requests in LumoAuth or wait until they expire, then let the agent try again. |
-| "The call is not the call that was approved" | The arguments changed after the owner was asked. Let the agent make the call again; the owner gets a new request. |
+| "The call is not the call that was approved" | The arguments changed after the owner was asked, or a rule that the owner was not shown applies now. Let the agent make the call again; the owner gets a new request. |
 | "LumoAuth did not release the approval for this call" | The owner approved, but LumoAuth did not confirm the use of the approval. The message names LumoAuth's reason, for example `grant_used`. Let the agent make the call again. |
 | "this LumoAuth deployment cannot bind an approval to one call" | LumoAuth approvals are not possible with this LumoAuth. Set `approvals` to `host` or `auto` in `config.json` to use Hermes's own prompt. |
 | A call stops after about 30 seconds | Hermes stopped waiting for the plugin. Run `hermes config set plugins.hook_callback_timeout 180`. |

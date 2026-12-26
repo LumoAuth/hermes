@@ -28,9 +28,12 @@ def vectors(name: str):
     return json.loads((VECTORS / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def vector_env() -> Env:
+def vector_env(os_name: str = "posix") -> Env:
     """The machine that every vector assumes (vectors/environment.json)."""
     data = vectors("environment")
+    windows = os_name == "windows"
+    if windows:
+        data = data["windows"]
     hermes = data["hermes"]
     return Env(
         home=data["home"],
@@ -39,8 +42,9 @@ def vector_env() -> Env:
         cwd=hermes["cwd"],
         plugin_dirs=(hermes["pluginDir"],),
         hermes_root=hermes["hermesHome"],
-        case_insensitive=False,
+        case_insensitive=windows,
         resolve_symlinks=False,
+        windows=windows,
     )
 
 

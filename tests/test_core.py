@@ -199,7 +199,10 @@ def test_mcp_and_plugin_tool_arguments_are_checked():
     assert _rule("some_plugin_tool", {"name": "notes/.env"}).rule is None, "relative values are not paths"
     assert _rule("mcp__gmail__send_email", {"to": "a@example.com", "body": "see ~/.ssh"}).rule is None
     many = {"values": ["x"] * 200 + ["/home/ada/.ssh/id_rsa"]}
-    assert _rule("some_plugin_tool", many).rule is None, "at most 200 values are read"
+    assert _rule("some_plugin_tool", many).rule == "deny", "a protected path is found behind many values"
+    endless = {"values": ["x"] * 20001}
+    result = _rule("some_plugin_tool", endless)
+    assert (result.rule, result.cls) == ("approve", "limit"), "a call that is too large to read needs a person"
 
 
 def test_skills_are_readable_but_not_writable():

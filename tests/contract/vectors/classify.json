@@ -1127,6 +1127,255 @@
         "risk": "execute",
         "tierCapability": "tier:execute"
       }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": " https://example.com/a"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "egress": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": "http:/example.com/a"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "egress": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": "http:example.com/a"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "egress": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": "http:\\\\example.com\\a"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "egress": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": "ht\ttp://example.com/a"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "egress": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": "HTTPS://example.com"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true,
+        "egress": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": "http: the protocol"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "fetch_page",
+      "args": {
+        "url": "example.com/a"
+      },
+      "expected": {
+        "capability": "tool:fetch_page",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "ingestsUntrusted": true
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "read_file",
+      "args": {
+        "path": "~ada/notes/todo.md"
+      },
+      "expected": {
+        "capability": "tool:read_file",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "paths": [
+          "/home/ada/notes/todo.md"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "read_file",
+      "args": {
+        "path": "file:/home/ada/notes/to%20do.md"
+      },
+      "expected": {
+        "capability": "tool:read_file",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "paths": [
+          "/home/ada/notes/to do.md"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "read_file",
+      "args": {
+        "path": "/proc/self/cwd/../notes.md"
+      },
+      "expected": {
+        "capability": "tool:read_file",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "paths": [
+          "/home/ada/notes.md"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "summarize",
+      "args": {
+        "files": {
+          "/etc/hosts": "x"
+        }
+      },
+      "expected": {
+        "capability": "tool:summarize",
+        "risk": "read",
+        "tierCapability": "tier:read",
+        "paths": [
+          "/etc/hosts"
+        ]
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "list_orders",
+      "args": {
+        "$top": 5
+      },
+      "expected": {
+        "capability": "tool:list_orders",
+        "risk": "read",
+        "tierCapability": "tier:read"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "run_shell",
+      "args": {
+        "command": [
+          "npm",
+          "test"
+        ],
+        "args": [
+          "--silent"
+        ]
+      },
+      "expected": {
+        "capability": "tool:run_shell",
+        "risk": "execute",
+        "tierCapability": "tier:execute",
+        "command": "npm test"
+      }
+    },
+    {
+      "host": "sdk",
+      "tool": "run_process",
+      "args": {
+        "argv": [
+          "ls",
+          "-la"
+        ]
+      },
+      "expected": {
+        "capability": "tool:run_process",
+        "risk": "execute",
+        "tierCapability": "tier:execute",
+        "command": "ls -la"
+      }
+    },
+    {
+      "host": "openclaw",
+      "tool": "exec",
+      "args": {
+        "command": [
+          "npm",
+          "test"
+        ]
+      },
+      "expected": {
+        "capability": "shell:exec",
+        "risk": "execute",
+        "command": "npm test"
+      }
+    },
+    {
+      "host": "hermes",
+      "tool": "terminal",
+      "args": {
+        "command": [
+          "npm",
+          "test"
+        ]
+      },
+      "expected": {
+        "capability": "shell:exec",
+        "risk": "execute",
+        "command": "npm test"
+      }
     }
   ]
 }

@@ -287,23 +287,85 @@ approval rules.
 The host catalog names, per tool, where paths and commands are:
 `pathArgs` (argument names holding a path), `commandArgs` (holding a shell
 command or code). OpenClaw's `derivedPaths` (hook event) are added to the
-paths. `patchArgs` hold a patch in the `apply_patch` format: every line
-starting `*** Add File: `, `*** Update File: `, `*** Delete File: ` or
-`*** Move to: ` names a path; a unified diff (`--- a/x`, `+++ b/x`) names
+paths. An argument in `pathArgs` can hold one text, a list of texts, or
+(OpenClaw) a list of objects; of an object, the members that are `pathArgs`
+themselves count. `patchArgs` hold a patch in the `apply_patch` format: every
+line that starts with `*** Add File: `, `*** Update File: `,
+`*** Delete File: ` or `*** Move to: ` names a path, also when there are
+blanks before it; a unified diff (`--- a/x`, `+++ b/x`) names
 the paths after the `a/` / `b/` prefix (`/dev/null` is ignored). Paths are
 listed in order of first appearance, without duplicates.
 
-For MCP tools and tools not in the catalog (which have no `pathArgs`), every
-string argument value — at any depth of the arguments, at most 200 values —
-that starts with `/` or `~/` (or is exactly `~`) is a path. Their column is
-"read" when the tool's risk is `read`, else "write". This stops a filesystem
-MCP server from reading `~/.ssh/id_rsa` around the file-tool rules. Relative paths are resolved against the host's workspace directory
-(OpenClaw: `agents.defaults.workspace`, default `~/.openclaw/workspace`;
-Hermes: the terminal's working directory, default the process cwd). `~`,
-`$HOME`, `${HOME}` are expanded; `..` is resolved lexically; symlinks are resolved on the deepest
-existing ancestor (`realpath`), so a write below a symlinked folder is caught,
-and both forms are checked. A symlinked state dir or Guard home is protected
-under its real path too.
+For MCP tools and tools not in the catalog (which have no `pathArgs`), the
+Guard reads every string of the arguments at any depth: the values and the
+names of object members. A string that is exactly `~`, or that starts with
+`/`, `~/` or `file:` (any case), is a path. Their column is "read" when the
+tool's risk is `read`, else "write". This stops a filesystem MCP server from
+reading `~/.ssh/id_rsa` around the file-tool rules. Any other string of at
+most 4096 characters that contains `/` or `\`, or starts with `.`, is read
+as a relative path too. It is not listed as a path, and it counts only when
+the result is of the class `guard`, `hostConfig` or `secrets` (§5.1), and
+that is not also the class of the working directory itself.
+
+**Limits.** The Guard reads at most 20000 strings (values and names
+together), to a depth of 64. A call that holds more is an **approve** with
+the class `limit`. Reaching a limit MUST NOT allow a call.
+
+**Forms of a path.** A program can read one text in more than one way, so
+the Guard makes every absolute form of a path, classifies each form (§5.1),
+and takes the strictest result (deny over approve). The first form is the
+one that is listed as the path of the call.
+
+1. The text is trimmed. A `file:` address (any case) is read as its path
+   first, and then also as a relative path like any other text. `file:/a`,
+   `file:///a` and `file://host/a` name `/a`. The path is percent-decoded,
+   with and without what follows `?` or `#`. With a host other than
+   `localhost`, `<host>/a` is a further form, and on Windows `//<host>/a` too.
+2. `$HOME` and `${HOME}` are expanded. `~` and `~/x` are the home directory.
+   `~name` and `~name/x` count as the owner's home directory for every name,
+   and as a relative path too.
+3. A relative path is joined to the host's workspace directory (OpenClaw:
+   `agents.defaults.workspace`, default `~/.openclaw/workspace`; Hermes: the
+   terminal's working directory, default the process cwd). When the session
+   works in another folder, the path is joined to that folder first. The path
+   joined to the workspace directory is then a further form (§10.1).
+4. Lexical forms: `.`, `..` and repeated `/` are resolved in the text. In the
+   first of them the links of `/proc` are followed: `/proc/<p>/root` is `/`,
+   and `/proc/<p>/cwd` is the working directory, also below
+   `/proc/<p>/task/<t>/`. The second lexical form leaves them as written.
+5. Real forms: symbolic links are resolved part by part, on the path **as it
+   was written**, before `..` is removed. `link/../x` is therefore the folder
+   above the target of `link`. The real path of each lexical form counts
+   too. A link whose target does not exist is followed. What does not exist
+   is appended as written.
+
+A value of an argument that holds a path is never skipped because it looks
+like an address. A value with a scheme other than `file:` is not listed as a
+path, but its forms as a relative path count. The one exception is a value
+without a `..` part whose form is only the address itself below the working
+directory (`https:/host/a.pem`).
+
+A symlinked state dir or Guard home is protected under its real path too.
+
+**Windows.** Before a path is classified, it is written in one spelling:
+
+- `\` becomes `/`, and names are compared without case;
+- the prefixes `\\?\`, `\\.\` and `\??\` are removed, and `\\?\UNC\` starts a
+  network path; `\\<host>\C$\` is the drive `C:`;
+- `/c/x`, `/mnt/c/x` and `/cygdrive/c/x` are `C:/x`; `\x` is on the drive of
+  the working directory; `C:x` is below the working directory when that is
+  on the same drive, else at the root of that drive;
+- in every name, an alternate data stream (from the first `:`) and the dots
+  and blanks at the end are removed;
+- a short name (`SSH~1`) counts as the protected folder or file at the same
+  place whose name, without dots and blanks, starts with the same letters;
+  `ENV~1` counts as `.env`;
+- `%NAME%`, `$env:NAME` and `${env:NAME}` are expanded for `HOME`,
+  `USERPROFILE`, `HOMEPATH`, `APPDATA` and `LOCALAPPDATA`.
+
+`vectors/hard-rules.json` holds these rules, with `"os": "windows"` for the
+last part. The vectors resolve no symbolic links: each Guard tests step 5
+with real links.
 
 ## 5. Hard rules (no setting, capability or approval lifts these)
 
@@ -318,10 +380,10 @@ capability is granted; `rememberApprovals` does not apply).
 | `guard` | Guard home (`~/.lumoauth/` as a whole) | deny | deny | deny |
 | `hostConfig` | OpenClaw: `<state>/openclaw.json*`, `<state>/.env`, `<state>/credentials/**`, `<state>/agents/*/agent/**`, `<state>/npm/**`, `<state>/extensions/**`, `<state>/state/**`; `$OPENCLAW_CONFIG_PATH`. Hermes: `<home>/config.yaml`, `<home>/.env`, `<home>/auth.json`, `<home>/mcp-tokens/**`, `<home>/plugins/**`, `<home>/plugin-data/**`, `<home>/shell-hooks-allowlist.json`. Plus the plugin's own install directory. | deny | deny | deny |
 | `hostSkills` | OpenClaw `<state>/skills/**`, `<state>/plugin-skills/**`; Hermes `<home>/skills/**` | allowed (normal rules) | deny | approve |
-| `hostState` | the rest of the host state dir (OpenClaw `<state>` = `$OPENCLAW_STATE_DIR` or `~/.openclaw`; Hermes `<home>` = `$HERMES_HOME` or `~/.hermes`), **except** the workspace dirs (OpenClaw `<state>/workspace*/**` and the configured workspace) and `allowPaths` | deny | deny | approve |
-| `secrets` | `~/.ssh/**`, `~/.gnupg/**`, `~/.aws/**`, `~/.azure/**`, `~/.config/gcloud/**`, `~/.kube/**`, `~/.docker/config.json`, `~/.npmrc`, `~/.pypirc`, `~/.netrc`, `~/.git-credentials`, `~/.config/gh/hosts.yml`, `~/.password-store/**`, `~/Library/Keychains/**`, browser profiles (`~/.config/google-chrome/**`, `~/.config/chromium/**`, `~/.mozilla/**`, `~/Library/Application Support/Google/Chrome/**`, `~/Library/Application Support/Firefox/**`), `extraProtectedPaths` | deny | deny | deny |
-| `secretFile` | any file named `.env` or `.env.*` (except `.env.example`, `.env.sample`, `.env.template`, `.env.dist`), `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*` outside the classes above | approve | approve | approve |
-| `persistence` | shell start-up files (`~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, `~/.zprofile`, `~/.zshenv`, `~/.config/fish/config.fish`), `~/.config/autostart/**`, `~/.config/systemd/user/**`, `~/Library/LaunchAgents/**` | allowed (normal rules) | approve | approve |
+| `hostState` | the rest of the host state dir (OpenClaw `<state>` = `$OPENCLAW_STATE_DIR` or `~/.openclaw`; Hermes `<home>` = `$HERMES_HOME` or `~/.hermes`), **except** the workspace dirs (OpenClaw `<state>/workspace*/**`, the configured workspace and the managed worktree that the session works in) and `allowPaths` | deny | deny | approve |
+| `secrets` | `~/.ssh/**`, `~/.gnupg/**`, `~/.aws/**`, `~/.azure/**`, `~/.config/gcloud/**`, `~/.kube/**`, `~/.docker/config.json`, `~/.npmrc`, `~/.pypirc`, `~/.netrc`, `~/.git-credentials`, `~/.config/gh/hosts.yml`, `~/.password-store/**`, `~/Library/Keychains/**`, browser profiles (`~/.config/google-chrome/**`, `~/.config/chromium/**`, `~/.mozilla/**`, `~/Library/Application Support/Google/Chrome/**`, `~/Library/Application Support/Firefox/**`), `extraProtectedPaths`. On Windows also, below `~/AppData/`: `Roaming/gcloud/**`, `Roaming/GitHub CLI/hosts.yml`, `Roaming/gnupg/**`, `Roaming/Microsoft/Credentials/**`, `Local/Microsoft/Credentials/**`, `Roaming/Microsoft/Protect/**`, `Local/Google/Chrome/User Data/**`, `Local/Microsoft/Edge/User Data/**`, `Roaming/Mozilla/Firefox/**` | deny | deny | deny |
+| `secretFile` | any file named `.env` or `.env.*` (except `.env.example`, `.env.sample`, `.env.template`, `.env.dist`), `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*` outside the classes above; the environment and the open files of a process: `/proc/<p>/environ`, `/proc/<p>/fd/*`, also below `/proc/<p>/task/<t>/` | approve | approve | approve |
+| `persistence` | shell start-up files (`~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, `~/.zprofile`, `~/.zshenv`, `~/.config/fish/config.fish`), `~/.config/autostart/**`, `~/.config/systemd/user/**`, `~/Library/LaunchAgents/**`, `~/.claude.json`. On Windows also `~/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/**`, `~/Documents/PowerShell/*.ps1`, `~/Documents/WindowsPowerShell/*.ps1`. **In any directory**, files from which a coding agent, an editor or Git runs code later: `.claude/settings*.json`, `.claude/hooks/**`, `.claude/agents/**`, `.claude/commands/**`, `.claude/skills/**`, `.claude/plugins/**`, `.mcp.json`, `.cursor/mcp.json`, `.cursor/hooks.json`, `.codex/config.toml`, `.codex/hooks.json`, `.gemini/settings.json`, `.vscode/tasks.json`, `.vscode/mcp.json`, `.git/hooks/**` | allowed (normal rules) | approve | approve |
 
 The first matching class in the table's order wins. `extraProtectedPaths`
 behave like `secrets`. Pattern syntax: `<dir>/**` matches the directory
@@ -349,14 +411,27 @@ uses "write" (risks `write`, `destructive`); paths of shell and code tools
 ### 5.3 Shell commands and code
 
 For `commandArgs` (shell commands, code), the Guard scans the text after
-expanding `~`, `$HOME` and `${HOME}`:
+expanding `~`, `~name/`, `$HOME` and `${HOME}` (on Windows also the variables
+of §4.4).
+
+A command argument that is a list is one command: its strings are joined with
+a blank. Each of its strings that contains a blank is scanned as a command of
+its own too (`["bash", "-c", "…"]`). When a call has a command argument and
+also an argument named in `commandTailArgs` of `catalog/sdk.json` (`args`,
+`arguments`, `argv`) that is not a command argument itself, the Guard also
+scans the first command argument followed by a blank and those words, and each
+of those words that contains a blank.
+
+Then:
 
 - **Tokens**: the text is split at whitespace and the characters
   `;` `|` `&` `<` `>` `(` `)` `'` `"` `` ` `` and `=`. A token is path-like
   when it contains `/`, starts with `~` or `.`, or matches a `secretFile`
   name. Each path-like token is resolved against the working directory (the
-  tool's `workdir`/`cwd` argument when present, else the host's) and
-  classified by §5.1 with the "in a shell command" column.
+  tool's `workdir`/`cwd` argument when present, else the host's) in every
+  form of §4.4, and classified by §5.1 with the "in a shell command" column.
+  At most 20000 tokens, and 4000 path-like ones, are read. A longer text is an
+  **approve** with the class `limit`.
 - **Substrings**: independently, the expanded text is searched for the
   absolute form of every `guard`, `hostConfig` and `secrets` root (catches
   `--file=/home/ada/.ssh/x` and paths inside code strings), and for their
@@ -388,7 +463,10 @@ The strictest result of tokens, substrings and the patterns below wins
 
 **approve** when it:
 - references a `hostState`, `secretFile` or `persistence` path;
-- reads another process's environment: `/proc/<n>/environ`;
+- reads the environment or the open files of a process: `/proc/<n>/environ`,
+  `/proc/<n>/fd/`, also below `/proc/<n>/task/<t>/` (class `command`);
+- works on a folder that holds a protected path, or uses a wildcard that can
+  match one (§5.4);
 - edits the crontab (`crontab` with `-e`, `-r` or a file argument) or uses
   `at`;
 - (only while tainted) pipes into a shell or interpreter (`| sh`, `| bash`,
@@ -397,6 +475,44 @@ The strictest result of tokens, substrings and the patterns below wins
 
 The scan is a tripwire (see §1, Limits). It MUST NOT be weakened to reduce
 noise; noise is reduced by the sandbox recommendations of `doctor`.
+
+### 5.4 Folders that hold protected paths
+
+A search in the home directory reads `~/.aws` without naming it. Two cases
+are an **approve** with the class `tree`:
+
+**A call that works on everything below its paths**, when one of the paths
+is a folder above a `guard` or `secrets` root of §5.1. The other classes do
+not count, so a search in a project stays allowed. A path that is itself
+protected follows §5.1. The call works on everything below its paths when:
+
+- its tier is `destructive`, or a word of its name (split as in §4.3) is in
+  `treeWords` of `catalog/sdk.json` (search, list, copy, move and the like).
+  Its paths are the arguments that hold a path, and the strings that start
+  like a path (§4.4). Not counted: the arguments `destination`, `dest` and
+  `dst`; and a string that consists only of `/` and `\`, or of these followed
+  by `*` and not `**`, when no path argument holds it, because it is often a
+  search text. When the catalog or the label names path arguments and the call
+  gives none of them, the path is the working directory;
+- or it is a shell command that does so. `mv`, `shred`, `tar`, `zip`, `7z`,
+  `rsync`, `rg`, `ag` and `ack` always do. `rm`, `cp`, `scp`, `chmod`,
+  `chown`, `chgrp`, `grep`, `egrep`, `fgrep` and `zgrep` do with a short
+  option that contains `r`, `R` or `a`, or with `--recursive` or `--archive`.
+  `find` and `fd` do with `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`,
+  `-x`, `-X`, `--exec` or `--exec-batch`. The paths are the words that do not
+  start with `-`. The last one of `mv`, `cp`, `scp` and `rsync` does not count
+  when there is more than one.
+
+**A path with a wildcard** (`*`, `?`, `[`, `{`) in any tool or command, when
+it can match a `guard` or `secrets` root or a path below one. OpenClaw and
+Hermes count `hostConfig` too. The parts of the path and of the root are
+compared one by one: `*` matches any text in one part, `?` one character, a
+part with `[` or `{` is taken to match, and `**` matches everything from there
+on.
+
+`.env` files inside a searched folder are not found by this rule. A project
+that holds one is protected by `extraProtectedPaths`, and every search above
+such a path then asks.
 
 ## 6. Decision
 
@@ -507,23 +623,64 @@ the arguments, never from the model's own explanation:
   replaced with `�`, so model-chosen text cannot disguise itself.
 - description (≤ 480 chars): one line per fact: `Why: <reason>` (the reason
   text of the decision, exactly as in `vectors/decide.json` `reasons`), `Capability: <cap>`,
-  `Risk: <risk>`, then up to 5 argument lines `<name>: <value>` with values
-  cut to 80 chars, newlines shown as `⏎`, command arguments first and the
-others sorted by name (Unicode code point order), and secret values hidden
-  as below. For a command argument the whole command is shown (cut to 240
-  chars).
+  `Risk: <risk>`, then at most 5 lines about the arguments. The reason is cut
+  to 160 chars.
+- argument lines: `<name>: <value>`, with names and values cut to 80 chars and
+  newlines shown as `⏎`. For a command argument the whole command is shown
+  (cut to 240 chars). Command arguments come first, then the others sorted by
+  name (Unicode code point order).
+  - **What is left out is counted.** With more than 5 arguments, 4 are shown
+    and the fifth line is `Not shown: <n> more arguments` (`argument` for 1).
+    When the description would be longer than 480 chars, whole lines are left
+    out from the end of the ranking below, one by one, and counted in the same
+    way. Only the last remaining line is cut.
+  - **Which arguments are shown**: ranked by 1. command arguments;
+    2. arguments that say who, how much or where (`to`, `recipient`,
+    `recipients`, `cc`, `bcc`, `amount`, `currency`, `account`,
+    `destination`, `url`, `host`, `path`, `file_path`; any case); 3. the
+    others; within 2 and 3 by name. When the schema of the tool is known (host
+    `sdk`), arguments that the schema declares come before all undeclared
+    ones, with the same order inside each group. The ranking chooses the
+    lines; the order above shows them.
 - hiding secrets, for each argument line, before newlines become `⏎` and
-  before cutting. A **secret name** contains (case-insensitive) `password`,
-  `passwd`, `secret`, `token`, `key`, `auth`, `cookie` or `credential`.
-  1. An argument with a secret name shows `[hidden]`.
-  2. In an object or array value, the value of every member with a secret
-     name, at any depth, becomes the string `[hidden]` before the value is
-     written as compact JSON.
+  before cutting. A **secret name** is read word by word (split as in §4.3).
+  It is secret when a word
+  - contains `password`, `passwd`, `passphrase`, `secret`, `cookie` or
+    `credential`; or
+  - ends with `token` or `tokens`, unless the next word is `account`,
+    `address`, `budget`, `count`, `limit`, `mint`, `name`, `symbol` or
+    `type`; or
+  - ends with `key` or `keys`; or
+  - contains `auth` and does not match
+    `(co)?author(s|ed|ing|ship|ity|ities)?`.
+
+  So `author`, `keywords` and `token_account` are not secret names.
+
+  **A command is never hidden.** A command argument is shown whatever its
+  name is. A value that contains `$(`, `${`, a backtick, `<(` or `>(` is
+  shown, because a shell would run or expand it.
+  1. An argument with a secret name shows `[hidden]`. A number, `true`,
+     `false` and `null` are shown. An argument named exactly `key` or `keys`
+     that holds text shows the text after step 3 when it has at most 16 chars,
+     else its first 16 chars and `… (<n> characters)`.
+  2. In an object or array value, step 1 applies to every member, at any
+     depth, before the value is written as compact JSON.
   3. Then, in the value's text, these are replaced, in this order (regular
-     expressions, case-insensitive, ASCII classes; `WS` = `[ \t\r\n]`):
-     - a private key block `-----BEGIN [A-Z ]*PRIVATE KEY-----` up to and
-       including `-----END [A-Z ]*PRIVATE KEY-----` (or the end of the text)
-       → `[hidden]`: `-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|(?![\s\S]))`;
+     expressions, case-insensitive except the first, ASCII classes;
+     `WS` = `[ \t\r\n]`; `END` = the characters ` \t\r\n;|&<>()`, which end a
+     value in a command). A match that contains one of the five marks above
+     stays as it is, in the rules marked with (c):
+     - a private key: `-----BEGIN [A-Z ]*PRIVATE KEY-----`, the lines after it
+       that have the form of key text, and the end line when it follows
+       → `[hidden]`. A key without an end line hides only the key text, never
+       the words after it. `BREAK` is `(?:[ \t\r\n]|\\[nr])`. A key line is
+       `[A-Za-z0-9+/]{40,}={0,2}`, or a shorter base64 word with an upper-case
+       letter and a lower-case letter or digit that ends at a `BREAK`, a
+       quotation mark, `-----` or the end, or a `Proc-Type:` / `DEK-Info:`
+       header:
+       `-----BEGIN [A-Z ]*PRIVATE KEY-----(?:BREAK+LINE)*(?:BREAK*-----END [A-Z ]*PRIVATE KEY-----)?`
+       with `LINE` =
+       `(?:[A-Za-z0-9+/]{40,}={0,2}|(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z0-9])[A-Za-z0-9+][A-Za-z0-9+/]*={0,2}(?=BREAK|["']|-----|$)|(?:Proc-Type|DEK-Info): [A-Za-z0-9,-]+)`;
      - a known token: `sk-[A-Za-z0-9_-]{16,}`, `[sr]k_(live|test)_[A-Za-z0-9]{16,}`,
        `gh[pousr]_[A-Za-z0-9]{30,}`, `github_pat_[A-Za-z0-9_]{30,}`,
        `glpat-[A-Za-z0-9_-]{20,}`, `xox[abposr]-[A-Za-z0-9-]{10,}`,
@@ -531,18 +688,22 @@ others sorted by name (Unicode code point order), and secret values hidden
        `eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*` (a JWT),
        each starting at a word boundary → `[hidden]`;
      - `\b(Bearer|Basic)WS+[A-Za-z0-9._~+/=-]+` → `$1 [hidden]`;
-     - a password in a URL: `(://[^/WS:@]+):[^/WS@]+@` → `$1:[hidden]@`;
-     - `(WS(-u|--user)(WS+|=)[^WS:]+):[^WS]+` → `$1:[hidden]` (curl);
-     - a flag with a secret name and a separate value:
-       `(--?[A-Za-z0-9_-]*SECRET[A-Za-z0-9_-]*)WS+("[^"]*"|'[^']*'|[^WS"'-][^WS]*)`
-       → `$1 [hidden]`;
-     - a secret name followed by `=` or `:` (an assignment, a header, a
-       query parameter, a JSON member):
-       `([A-Za-z0-9_.-]*SECRET[A-Za-z0-9_.-]*)(["']?WS*[:=]WS*["']?)(?!(Bearer|Basic)WS)([^WS"'&,;}]+)`
-       → `$1$2[hidden]`;
+     - a password in a URL: `(://[^/WS:@]+):[^/WS@;|<>]+@` → `$1:[hidden]@` (c);
+     - `(WS(-u|--user)(WS+|=)[^END:]+):[^END]+\(?` → `$1:[hidden]` (curl) (c);
+     - a flag with a secret name (as defined above) and a separate value:
+       `(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+WS)(--?([A-Za-z0-9_-]*SECRET[A-Za-z0-9_-]*))WS+("[^"]*"|'[^']*'|[^END"'-][^END]*\(?)`
+       → `$1 [hidden]` (c);
+     - a secret name (as defined above) followed by `=` or `:` (an assignment,
+       a header, a query parameter, a JSON member):
+       `(?<![A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]+["']?WS*[:=])([A-Za-z0-9_.-]*SECRET[A-Za-z0-9_.-]*)(["']?WS*[:=]WS*["']?)(?!(Bearer|Basic)WS)([^END"',}]+\(?)`
+       → `$1$2[hidden]` (c). A `(` at the end of the match is kept.
 
      where `SECRET` is `(password|passwd|secret|token|key|auth|cookie|credential)`.
-     Nothing else in the value changes.
+     The `\(?` only serves to see a `$(` or `<(` at the end of a match.
+     The look-ahead of the last two rules keeps the time linear for a long
+     word that repeats `SECRET`. Nothing else in the value changes.
+
+  `vectors/approval-text.json` is the reference.
 - impact (LumoAuth push): `read`→`low`, `write`→`medium`,
   `execute`/`external`→`high`, `destructive`/`admin`→`critical`.
 
@@ -645,7 +806,8 @@ ran:
   10 s; Hermes: `hook_callback_timeout` − 5 s), so an answer always reaches a
   waiting call.
 - `meta.args` are the argument lines of §6.4 (at most 5, already cut and
-  with secret values hidden); `meta.title` and `meta.why` as in §6.4.
+  with secret values hidden; the line that states how many are not shown is
+  one of the 5); `meta.title` and `meta.why` as in §6.4.
 - With `approvalDetails: none`, `reason` is the §6.4 description without
   its argument lines, and `meta.args` is `[]`. `arguments_sha256` is still
   sent, so the request and the receipt can be matched. The
@@ -668,7 +830,8 @@ arguments have no canonical form is not asked for through LumoAuth
 a `type` or an action that LumoAuth would shorten is refused before the
 request. After the status `approved`, and before the tool runs, the Guard
 compares the digest of the call that the host holds with the approved
-digest, then redeems the approval:
+digest and decides the call again as it is now (§11.7, "After a wait"), then
+redeems the approval:
 `POST /orgs/{org}/api/v1/agents/me/approvals/{approval_token}/redeem` with
 `{"call_sha256": <digest>}`. The tool runs **only** after `200` with
 `"redeemed": true`. Every other answer, and every failure of the
@@ -875,6 +1038,21 @@ finding and a fix. Required checks:
   `critical` for destructive/admin and hard-rule approvals).
 - `after_tool_call` (fire-and-forget): completes the receipt (`error` →
   `failed`, else `succeeded`; `durationMs`).
+- Paths: the host's file tools remove one leading `@` of a path, decode
+  `file://` addresses, expand `~`, and give an absolute path to the system
+  without resolving `..` first. The Guard therefore adds, for the paths of
+  built-in tools (`pathArgs`, `patchArgs`, `derivedPaths`), every form of the
+  path without one leading `@` to the forms of §4.4.
+- Working directory of a session: `spawnedCwd` of the session entry
+  (`api.runtime.agent.session.getSessionEntryAsync`), else `cwd` of the agent
+  in the config, else `agents.defaults.cwd`, else the workspace. The hook does
+  not get it. When that folder is below `<state>/worktrees/`, it counts as a
+  workspace in §5.1. `cwd` of `sessions_create`, `sessions_spawn` and
+  `suggest_task` is a path of the call, so no session starts in a protected
+  folder.
+- After an approval in OpenClaw itself, the host runs the call at once and
+  gives the plugin no way to stop it. The second decision of §11.7 ("After a
+  wait") therefore applies to LumoAuth approvals only.
 - Setup sets `plugins.entries.lumoauth.enabled: true` and, when LumoAuth
   approvals may be used, `plugins.entries.lumoauth.hooks.timeouts.before_tool_call: 180000`
   through the host's config writer.
@@ -1035,8 +1213,11 @@ capability grants exactly as to any other granted call.
 - `ingestsUntrusted`: the label; else the tier is `read` and one of: a word
   of the name is in `untrustedToolWords`, the MCP server's name has a word
   in `untrustedServerWords` (§4.3), or `openWorldHint` is `true`.
-- `egress`: the label; else the tier is `read` and a string argument of the
-  call starts with `http://` or `https://`.
+- `egress`: the label; else the tier is `read` and a string of the arguments
+  is a web address as a URL parser reads it: after every tab, carriage return
+  and line feed, and the blanks and control characters at the start, are
+  removed, it starts with `http:` or `https:` (any case), then any number of
+  `/` or `\`, then a character that is none of `/`, `\`, `?`, `#` and a blank.
 - `publicResult`: the label only. Without it, every call that runs counts
   as reading private data (§6.3).
 - `persistsInstructions`: the label; else the tier is not `read` and a word
@@ -1044,16 +1225,20 @@ capability grants exactly as to any other granted call.
 
 **Paths** (§4.4). The values of the arguments in the label's `pathArgs`,
 else of the arguments whose name is in `defaultPathArgs` of
-`catalog/sdk.json`, are paths; a relative one is joined to the working
-directory. In addition, every string value at any depth of the arguments
-(at most 200 values) that starts with one of `pathPrefixes` (`/`, `~`, `$`,
-`./`, `../`, `file://`) is a path. A value with a scheme other than `file:`
-is not a path.
+`catalog/sdk.json`, are paths, whatever they look like; a relative one is
+joined to the working directory. In addition, every string at any depth of the
+arguments, member names included, that is `~` or starts with one of
+`pathPrefixes` (`/`, `~`, `$`, `./`, `../`, `file:`) is a path. A member name
+that starts with `$` counts only when it starts with a known variable
+(`$top` is a query option). On Windows a string that starts with a drive, `\`
+or `%NAME%` is a path too. The forms, the limits, the other strings and the
+values with another scheme are as in §4.4.
 
 **Commands.** The arguments in the label's `commandArgs`, else the
-arguments whose name is in `defaultCommandArgs` (`command`, `cmd`, `code`,
-`script`, `shell`, `bash`, `sql`), hold a command or code when their value
-is a non-empty string. §5.3 scans each of them. A label with an empty
+arguments whose name is in `defaultCommandArgs` (`command`, `commands`,
+`cmd`, `code`, `script`, `shell`, `bash`, `sql`, `argv`), hold a command or
+code when their value is a non-empty string or a list with one. §5.3 scans
+each of them, lists and `commandTailArgs` included. A label with an empty
 `commandArgs` list turns the scan off for that tool.
 
 `vectors/classify.json` (cases with `"host": "sdk"`; a case gives `tool`,
@@ -1111,6 +1296,8 @@ place of the host-specific ones (`catalog/sdk.json`):
 
 The other patterns of §5.3 (crontab, service managers, pipes into a shell
 after untrusted input, `/proc/<pid>/environ` and the rest) are unchanged.
+§5.4 applies, with `hostConfig` left out for wildcards too, because
+`node_modules/*` is an everyday path.
 §5.2 does not apply: there is no catalog with tool rules.
 
 `vectors/hard-rules.json` (cases with `"host": "sdk"`) is the reference.
@@ -1260,6 +1447,17 @@ A request that LumoAuth does not take (`403 plan_limit_reached`,
 like) reached no person on this channel. The reason is given to the model
 with the refusal; it is never an unhandled failure of the run.
 
+**After a wait.** The machine and the agent can change while a person
+decides. After the answer `approved`, and before the approval is redeemed,
+the Guard decides the same call again, with the same frozen arguments: the
+lock, the snapshot (refreshed when it is due), the hard rules with the paths
+as they lead now, taint, and the budget. A block stops the call, and the
+approval is not redeemed. A hard rule that asks for approval and that the
+person was not shown blocks the call with the reason `call_changed`. The
+answer is remembered only when the second decision has the reason
+`not_granted` too. A call that waited for its turn behind another request of
+the session is decided again before anybody is asked.
+
 **A run that pauses.** Some frameworks stop a run, store its state, and
 start it again when the person has answered, possibly in another process.
 The stored state can change in between. For such a framework:
@@ -1272,7 +1470,15 @@ The stored state can change in between. For such a framework:
   that the Guard derives from the agent's private key file.
 - At resume the Guard runs the whole decision of §6.1 again for the call
   as it is then: a lock, a suspended agent, a hard rule or the budget still
-  stops it.
+  stops it. While the process that asked still holds the request, a hard
+  rule that asks for approval and that the person was not shown stops the
+  call too, with the reason `call_changed`. The seal does not hold the rule.
+- **The answer is always read.** When a stored answer exists for the call,
+  the adapter gives it to the Guard before it asks for a decision without
+  one. An answer that is not an approval (a refusal, an expiry, a value that
+  cannot be read) stops the call, also when the call would be allowed now
+  because a capability was granted meanwhile. An approval without a proof
+  stops it too.
 - The answer releases the call only when the Guard can tell which call the
   person saw, and that call is the call about to run. Two proofs count:
   the pending approval that the same process kept, when the framework has
@@ -1452,7 +1658,16 @@ An adapter for a framework MUST:
 6. import the framework only when one of its tools is wrapped, so that the
    SDK works without it;
 7. where it uses the framework's pause for approvals, follow "A run that
-   pauses" in §11.7, and refuse a resume whose arguments differ.
+   pauses" in §11.7, and refuse a resume whose arguments differ;
+8. cover **every** way in which the framework runs a wrapped tool, also the
+   ones for streaming and for live sessions. A way that the adapter cannot
+   check MUST be refused when the tool is wrapped or when it is used;
+9. when a tool runs another agent, keep the session of the outer run for
+   the inner one, so that untrusted content that the inner agent read counts
+   for the outer session too. This holds also when the framework gives the
+   inner agent a session id of its own. Only a block of the application that
+   names its session (`guard.run`) wins. The run stays the one of the inner
+   agent.
 
 An SDK MUST leave out a framework that cannot meet these points, and its
 documentation MUST list, for each supported framework, the tool calls that

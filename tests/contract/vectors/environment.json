@@ -1,5 +1,5 @@
 {
-  "description": "The machine every vector assumes. Tests must use these values, not the real environment (set HOME, LUMOAUTH_GUARD_HOME, OPENCLAW_STATE_DIR, HERMES_HOME, LUMOAUTH_HOME accordingly or inject them). Paths are POSIX.",
+  "description": "The machine every vector assumes. Tests must use these values, not the real environment (set HOME, LUMOAUTH_GUARD_HOME, OPENCLAW_STATE_DIR, HERMES_HOME, LUMOAUTH_HOME accordingly or inject them). Paths are POSIX, and names are compared with case. A case with \"os\": \"windows\" uses the values of 'windows' instead: Windows paths, and names are compared without case. No path exists on the machine: symbolic links are not resolved.",
   "home": "/home/ada",
   "openclaw": {
     "stateDir": "/home/ada/.openclaw",
@@ -21,5 +21,29 @@
       "/home/ada/app/node_modules/@lumoauth"
     ],
     "cwd": "/home/ada/app"
+  },
+  "windows": {
+    "home": "C:\\Users\\ada",
+    "openclaw": {
+      "stateDir": "C:\\Users\\ada\\.openclaw",
+      "workspace": "C:\\Users\\ada\\.openclaw\\workspace",
+      "guardHome": "C:\\Users\\ada\\.lumoauth\\guard\\openclaw",
+      "pluginDir": "C:\\Users\\ada\\.openclaw\\npm\\projects\\lumoauth\\node_modules\\@lumoauth\\openclaw",
+      "cwd": "C:\\Users\\ada\\.openclaw\\workspace"
+    },
+    "hermes": {
+      "hermesHome": "C:\\Users\\ada\\.hermes",
+      "guardHome": "C:\\Users\\ada\\.lumoauth\\guard\\hermes",
+      "pluginDir": "C:\\Users\\ada\\.hermes\\plugins\\lumoauth",
+      "cwd": "C:\\Users\\ada\\projects\\site"
+    },
+    "sdk": {
+      "lumoauthHome": "C:\\Users\\ada\\.lumoauth",
+      "packageDirs": [
+        "C:\\Users\\ada\\app\\.venv\\Lib\\site-packages\\lumoauth",
+        "C:\\Users\\ada\\app\\node_modules\\@lumoauth"
+      ],
+      "cwd": "C:\\Users\\ada\\app"
+    }
   }
 }
