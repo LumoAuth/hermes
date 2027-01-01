@@ -329,7 +329,8 @@ def _run(opts: SetupOptions, io: SetupIO, home: GuardHome) -> int:
     lumoauth_possible = approvals in ("lumoauth", "auto")
     if lumoauth_possible:
         out("Approvals through LumoAuth go to the owner's approvals inbox, and to the LumoAuth app when the owner "
-            "has it. Slack and Discord approval channels are part of the Agent Governance add-on.")
+            "has it. They also go to the Slack and Discord approval channels of your organization when those are "
+            "set up.")
     if opts.host_config:
         try:
             changes = configure_hermes(HOOK_TIMEOUT if lumoauth_possible else None, home=io.hermes_home)

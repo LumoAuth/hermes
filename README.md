@@ -104,7 +104,7 @@ Setup then continues on its own. It saves its settings, runs a self-test and lis
 ```text
 Approved. Agent agt_3f9c1d2e8a7b6054 is set up; settings are in /home/you/.lumoauth/guard/hermes/config.json.
 Receipts: off. Token counts: off. To change them, set `receipts` or `reportUsage` in config.json.
-Approvals through LumoAuth go to the owner's approvals inbox, and to the LumoAuth app when the owner has it. Slack and Discord approval channels are part of the Agent Governance add-on.
+Approvals through LumoAuth go to the owner's approvals inbox, and to the LumoAuth app when the owner has it. They also go to the Slack and Discord approval channels of your organization when those are set up.
 Hermes: plugins.hook_callback_timeout: 180.
 Self-test: token ............ ok
 Self-test: capabilities ..... ok (agent active)
@@ -237,7 +237,7 @@ Some plans include a set number of approval requests for each month, and a paid 
 Each request counts when the Guard creates it, also a request that reached only the inbox.
 When the number is used, LumoAuth takes no further request in that month. Approvals in Hermes still work.
 
-The Slack and Discord approval channels are part of the Agent Governance add-on.
+The Slack and Discord approval channels are part of every LumoAuth plan.
 Set them up in LumoAuth under **Integrations → Approval channels**.
 
 A LumoAuth approval is for one exact call.

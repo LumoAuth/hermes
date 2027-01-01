@@ -142,7 +142,9 @@ def test_setup_needs_no_switch_for_lumoauth_approvals(mock, env, approvals):
     # The call may wait for an answer in LumoAuth, so Hermes waits longer for the hook.
     assert "hook_callback_timeout: 180" in (hermes / "config.yaml").read_text(encoding="utf-8")
     assert ("Approvals through LumoAuth go to the owner's approvals inbox, and to the LumoAuth app when the owner "
-            "has it. Slack and Discord approval channels are part of the Agent Governance add-on.") in output
+            "has it. They also go to the Slack and Discord approval channels of your organization when those are "
+            "set up.") in output
+    assert "add-on" not in output, "approval channels are part of every plan"
     assert "may not act on behalf" not in output and "allow delegation" not in output
     assert "guard.approvals" not in output and "hook-timeout" not in output, "doctor has nothing to say about it"
 

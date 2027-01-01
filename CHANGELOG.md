@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Changed:** `hermes lumoauth setup` says that approvals through LumoAuth also go to the Slack and Discord
+  approval channels of your organization when those are set up. The channels are part of every LumoAuth plan.
+  The README and the release notes say the same. The Guard checks tool calls exactly as before.
+
 ## 1.0.0 — 2026-12-26
 
 - **Security:** protected files are recognised in more forms of a path. The Guard now checks each path in every
@@ -31,7 +35,7 @@
   LumoAuth first.
 - **Changed:** where an approval request goes. Every request is in the owner's approvals inbox in LumoAuth.
   LumoAuth also sends it to the owner's LumoAuth app when they have it, and to your Slack and Discord approval
-  channels. The channels are part of the Agent Governance add-on. Messages, `hermes lumoauth status` and
+  channels. The channels are part of every LumoAuth plan. Messages, `hermes lumoauth status` and
   `/lumoauth` name the inbox, and status and the log show the address of the page where the owner answers.
 - **Changed:** with `approvals: auto`, the call does not stay on hold for a request that reached only the
   inbox. LumoAuth sends no notification for such a request, so the Guard asks in Hermes's own prompt for that
